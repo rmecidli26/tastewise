@@ -42,9 +42,15 @@
 
                 <section class="co-step">
                   <h3><span class="co-num">1</span><span data-i18n="order.how"></span></h3>
-                  <div class="tiles-2" role="radiogroup" data-i18n-attr="aria-label:order.how">
+                  <div class="tiles-fulfil" role="radiogroup" data-i18n-attr="aria-label:order.how">
+                    <label class="tile"><input type="radio" name="fulfillment" value="dinein" /><span class="tile-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 3c-2 1-3 3.5-3 6s1 3 3 3v9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="tile-text"><strong data-i18n="order.dinein"></strong><small data-i18n="order.dineinHint"></small></span></label>
                     <label class="tile"><input type="radio" name="fulfillment" value="pickup" checked /><span class="tile-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v10h16V10M3 10l1.5-6h15L21 10M3 10c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3M10 20v-5h4v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span><span class="tile-text"><strong data-i18n="order.pickup"></strong><small data-i18n="order.pickupHint"></small></span></label>
                     <label class="tile"><input type="radio" name="fulfillment" value="delivery" /><span class="tile-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="17" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="18" cy="17" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8.5 17h7M15 6h2l2.5 8.5M3 13h7l2-4h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="tile-text"><strong data-i18n="order.deliveryOpt"></strong><small data-i18n="order.deliveryHint"></small></span></label>
+                  </div>
+                  <div class="form-field" id="tableField" hidden>
+                    <label for="tableNo" data-i18n="order.table"></label>
+                    <input class="input" id="tableNo" name="tableNo" maxlength="10" inputmode="text" autocomplete="off" data-i18n-attr="placeholder:order.tablePh" />
+                    <span class="field-error"></span>
                   </div>
                   <div class="form-field" id="addressField" hidden>
                     <label for="address" data-i18n="order.address"></label>
@@ -53,7 +59,7 @@
                   </div>
                 </section>
 
-                <section class="co-step">
+                <section class="co-step" id="whenStep">
                   <h3><span class="co-num">2</span><span data-i18n="order.whenTitle"></span></h3>
                   <div class="tiles-2" role="radiogroup" data-i18n-attr="aria-label:order.whenTitle">
                     <label class="tile"><input type="radio" name="when" value="asap" checked /><span class="tile-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 13h6l-1 8 8-10h-6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span><span class="tile-text"><strong data-i18n="order.asap"></strong><small data-i18n="order.asapHint"></small></span></label>

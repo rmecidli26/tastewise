@@ -60,7 +60,7 @@ router.patch('/me/profile', validate(profileSchema), asyncHandler(async (req, re
 }));
 
 const passwordChangeSchema = z.object({
-  currentPassword: z.string({ required_error: 'v.password.required' }).min(1, 'v.password.required').max(200, 'v.invalid'),
+  currentPassword: z.string({ required_error: 'v.invalid' }).min(1, 'v.invalid').max(200, 'v.invalid'),
   newPassword: passwordSchema
 });
 
@@ -68,7 +68,7 @@ const passwordChangeSchema = z.object({
 router.post('/me/password', authLimiter, validate(passwordChangeSchema), asyncHandler(async (req, res) => {
   const { currentPassword, newPassword } = req.valid.body;
   const { rows } = await query('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
-  if (!(await bcrypt.compare(currentPassword, rows[0].password_hash))) {
+  if (!rows[0].password_hash || !(await bcrypt.compare(currentPassword, rows[0].password_hash))) {
     throw new HttpError(400, 'WRONG_PASSWORD', { details: [{ field: 'currentPassword', message: 'v.password.wrong' }] });
   }
   const hash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);

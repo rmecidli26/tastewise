@@ -13,6 +13,7 @@ const router = Router();
 const { deliveryFee, minTotal, maxActivePerUser, cancelMinutes, cardPayments } = config.orders;
 const { timeZone, firstSlot } = config.reservations;
 const LAST_ORDER = '22:30'; // kitchen closes at 23:00
+const PHONE = /^\+?[0-9\s\-()]{7,20}$/;
 const money = n => Math.round(n * 100) / 100;
 
 const itemSchema = z.object({
@@ -22,23 +23,30 @@ const itemSchema = z.object({
 });
 const orderSchema = z.object({
   items: z.array(itemSchema, { required_error: 'v.cart.empty' }).min(1, 'v.cart.empty').max(30, 'v.cart.big'),
-  fulfillment: z.enum(['pickup', 'delivery'], { errorMap: () => ({ message: 'v.fulfillment' }) }),
+  fulfillment: z.enum(['dinein', 'pickup', 'delivery'], { errorMap: () => ({ message: 'v.fulfillment' }) }),
   payment: z.enum(['cash', 'card', 'online'], { errorMap: () => ({ message: 'v.payment' }) }),
   cardId: z.number().int().positive().nullish(),           // a saved card
   card: cardInput.and(z.object({ save: z.boolean().default(false) })).nullish(), // a new card (brand + last 4 only)
   time: z.string().regex(/^(asap|([01]\d|2[0-3]):[0-5]\d)$/, 'v.orderTime').default('asap'),
   day: z.enum(['today', 'tomorrow']).default('today'),
   address: z.string().trim().max(300, 'v.address.long').default(''),
-  phone: z.string({ required_error: 'v.phone' }).trim().regex(/^\+?[0-9\s\-()]{7,20}$/, 'v.phone'),
+  tableNo: z.string().trim().max(10, 'v.table').default(''),
+  phone: z.string().trim().max(20, 'v.phone').default(''), // optional at the table
   note: z.string().trim().max(500, 'v.note.long').default('')
 }).superRefine((o, ctx) => {
+  if (o.fulfillment === 'dinein') {
+    if (!/^[A-Za-z0-9\-]{1,10}$/.test(o.tableNo)) ctx.addIssue({ code: 'custom', path: ['tableNo'], message: 'v.table' });
+    if (o.phone && !PHONE.test(o.phone)) ctx.addIssue({ code: 'custom', path: ['phone'], message: 'v.phone' });
+  } else if (!PHONE.test(o.phone)) {
+    ctx.addIssue({ code: 'custom', path: ['phone'], message: 'v.phone' });
+  }
   if (o.fulfillment === 'delivery' && o.address.length < 5) {
     ctx.addIssue({ code: 'custom', path: ['address'], message: 'v.address.required' });
   }
   if (o.payment === 'online' && !o.cardId && !o.card) {
     ctx.addIssue({ code: 'custom', path: ['card'], message: 'v.card.required' });
   }
-  if (o.time !== 'asap' && (o.time < firstSlot || o.time > LAST_ORDER)) {
+  if (o.fulfillment !== 'dinein' && o.time !== 'asap' && (o.time < firstSlot || o.time > LAST_ORDER)) {
     ctx.addIssue({ code: 'custom', path: ['time'], message: 'v.orderTime' });
   }
 });
@@ -46,7 +54,7 @@ const idParam = z.object({ id: z.coerce.number({ invalid_type_error: 'v.id' }).i
 
 /* ---------- Shared read helpers (also used by admin.js) ---------- */
 export const ORDER_SELECT = `
-  o.id, o.fulfillment, o.payment, o.address, o.phone, o.note, o.subtotal, o.delivery_fee, o.total,
+  o.id, o.fulfillment, o.table_no, o.payment, o.address, o.phone, o.note, o.subtotal, o.delivery_fee, o.total,
   o.status, o.admin_note, o.locale, o.created_at, o.updated_at,
   o.paid_at, o.payment_test, o.card_brand, o.card_last4, o.scheduled_for,
   to_char(o.scheduled_for AT TIME ZONE '${config.reservations.timeZone}', 'HH24:MI') AS scheduled_local,
@@ -62,6 +70,7 @@ export const ORDER_SELECT = `
 export const toOrder = r => ({
   id: r.id,
   fulfillment: r.fulfillment,
+  tableNo: r.table_no,
   payment: r.payment,
   address: r.address,
   phone: r.phone,
@@ -151,7 +160,7 @@ router.post('/orders', requireVerified, validate(orderSchema), asyncHandler(asyn
 
   // Chosen time today (restaurant time); must be at least 30 minutes from now
   let scheduledFor = null;
-  if (o.time !== 'asap') {
+  if (o.fulfillment !== 'dinein' && o.time !== 'asap') {
     const { rows: [tm] } = await query(
       `SELECT ((now() AT TIME ZONE $2)::date + $3::int + $1::time) AT TIME ZONE $2 AS at,
               ((now() AT TIME ZONE $2)::date + $3::int + $1::time) AT TIME ZONE $2 >= now() + interval '30 minutes' AS ok`,
@@ -178,11 +187,12 @@ router.post('/orders', requireVerified, validate(orderSchema), asyncHandler(asyn
   const orderId = await transaction(async client => {
     const { rows: [created] } = await client.query(
       `INSERT INTO orders (user_id, restaurant_id, fulfillment, payment, address, phone, note, subtotal, delivery_fee, total, locale,
-                           scheduled_for, paid_at, payment_test, card_brand, card_last4)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+                           scheduled_for, paid_at, payment_test, card_brand, card_last4, table_no)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
       [req.user.id, lines[0].restaurantId, o.fulfillment, o.payment,
         o.fulfillment === 'delivery' ? o.address : null, o.phone, o.note, subtotal, fee, total, lang,
-        scheduledFor, card ? new Date() : null, Boolean(card), card?.brand || null, card?.last4 || null]
+        scheduledFor, card ? new Date() : null, Boolean(card), card?.brand || null, card?.last4 || null,
+        o.fulfillment === 'dinein' ? o.tableNo.toUpperCase() : null]
     );
     for (const l of lines) {
       await client.query(

@@ -59,7 +59,8 @@ export const loadUser = asyncHandler(async (req, res, next) => {
   }
 
   const { rows } = await query(
-    `SELECT id, full_name, email, role, phone, city, locale, email_verified_at, password_changed_at, created_at
+    `SELECT id, full_name, email, role, phone, city, locale, email_verified_at, password_changed_at, created_at,
+            is_blocked
        FROM users WHERE id = $1`,
     [payload.sub]
   );
@@ -67,7 +68,8 @@ export const loadUser = asyncHandler(async (req, res, next) => {
   // Tokens issued before the last password change are no longer valid
   const changedAt = user?.password_changed_at ? Math.floor(new Date(user.password_changed_at).getTime() / 1000) : 0;
   // (5 s of slack covers small clock differences between the app and database servers)
-  if (!user || payload.iat + 5 < changedAt) {
+  // A blocked account is signed out on its very next request
+  if (!user || user.is_blocked || payload.iat + 5 < changedAt) {
     endSession(res);
     return next();
   }

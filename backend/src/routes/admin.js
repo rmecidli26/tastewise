@@ -102,4 +102,122 @@ router.patch('/admin/orders/:id', validate(idParam, 'params'), validate(orderUpd
   res.json({ order });
 }));
 
+/* ---------- Users ---------- */
+const userListQuery = z.object({
+  q: z.string().trim().max(80).default(''),
+  role: z.enum(['all', 'user', 'admin']).default('all'),
+  state: z.enum(['all', 'active', 'blocked', 'unverified']).default('all'),
+  page: z.coerce.number().int().min(1).default(1)
+});
+const userUpdateSchema = z.object({
+  role: z.enum(['user', 'admin']).optional(),
+  blocked: z.boolean().optional()
+}).refine(b => b.role !== undefined || b.blocked !== undefined, { message: 'v.invalid' });
+
+const PAGE_SIZE = 20;
+const USER_COLS = `u.id, u.full_name, u.email, u.role, u.phone, u.city, u.created_at, u.last_login_at,
+  u.email_verified_at, u.is_blocked`;
+const USER_COUNTS = `
+  (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS orders_count,
+  (SELECT COALESCE(SUM(o.total), 0) FROM orders o WHERE o.user_id = u.id AND o.status = 'completed') AS spent,
+  (SELECT COUNT(*) FROM reservations r WHERE r.user_id = u.id) AS reservations_count,
+  (SELECT COUNT(*) FROM reviews rv WHERE rv.user_id = u.id) AS reviews_count,
+  (SELECT COUNT(*) FROM favorites f WHERE f.user_id = u.id) AS favorites_count`;
+
+const toAdminUser = r => ({
+  id: r.id,
+  name: r.full_name,
+  email: r.email,
+  role: r.role,
+  phone: r.phone || '',
+  city: r.city || '',
+  createdAt: r.created_at,
+  lastLoginAt: r.last_login_at,
+  emailVerified: Boolean(r.email_verified_at),
+  blocked: r.is_blocked,
+  counts: {
+    orders: Number(r.orders_count),
+    spent: Number(r.spent),
+    reservations: Number(r.reservations_count),
+    reviews: Number(r.reviews_count),
+    favorites: Number(r.favorites_count)
+  }
+});
+
+// GET /api/admin/users?q=&role=&state=&page=
+router.get('/admin/users', validate(userListQuery, 'query'), asyncHandler(async (req, res) => {
+  const { q, role, state, page } = req.valid.query;
+  const like = `%${q.toLowerCase().replace(/[\\%_]/g, c => `\\${c}`)}%`;
+  const where = `($1 = '' OR lower(u.full_name) LIKE $2 OR u.email LIKE $2 OR COALESCE(u.phone, '') LIKE $2)
+    AND ($3 = 'all' OR u.role = $3)
+    AND ($4 = 'all'
+         OR ($4 = 'active' AND NOT u.is_blocked)
+         OR ($4 = 'blocked' AND u.is_blocked)
+         OR ($4 = 'unverified' AND u.email_verified_at IS NULL))`;
+  const params = [q, like, role, state];
+  const [{ rows }, { rows: [tot] }, { rows: [sum] }] = await Promise.all([
+    query(`SELECT ${USER_COLS}, ${USER_COUNTS} FROM users u WHERE ${where}
+            ORDER BY u.created_at DESC, u.id DESC LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`, params),
+    query(`SELECT COUNT(*) AS n FROM users u WHERE ${where}`, params),
+    query(`SELECT COUNT(*) AS total,
+                  COUNT(*) FILTER (WHERE role = 'admin') AS admins,
+                  COUNT(*) FILTER (WHERE is_blocked) AS blocked,
+                  COUNT(*) FILTER (WHERE email_verified_at IS NULL) AS unverified
+             FROM users`)
+  ]);
+  res.json({
+    users: rows.map(toAdminUser),
+    total: Number(tot.n),
+    page,
+    pages: Math.max(1, Math.ceil(Number(tot.n) / PAGE_SIZE)),
+    summary: { total: Number(sum.total), admins: Number(sum.admins), blocked: Number(sum.blocked), unverified: Number(sum.unverified) }
+  });
+}));
+
+// GET /api/admin/users/:id — one user with recent orders and reservations
+router.get('/admin/users/:id', validate(idParam, 'params'), asyncHandler(async (req, res) => {
+  const id = req.valid.params.id;
+  const { rows: [row] } = await query(`SELECT ${USER_COLS}, ${USER_COUNTS} FROM users u WHERE u.id = $1`, [id]);
+  if (!row) throw new HttpError(404, 'USER_NOT_FOUND');
+  const [{ rows: orders }, { rows: reservations }] = await Promise.all([
+    query(`SELECT id, status, total, fulfillment, created_at FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 5`, [id]),
+    query(`SELECT id, status, guests, reserved_at FROM reservations WHERE user_id = $1 ORDER BY reserved_at DESC LIMIT 5`, [id])
+  ]);
+  res.json({
+    user: toAdminUser(row),
+    orders: orders.map(o => ({ id: o.id, status: o.status, total: Number(o.total), fulfillment: o.fulfillment, createdAt: o.created_at })),
+    reservations: reservations.map(r => ({ id: r.id, status: r.status, guests: r.guests, reservedAt: r.reserved_at }))
+  });
+}));
+
+// PATCH /api/admin/users/:id  { role?: "user"|"admin", blocked?: boolean }
+router.patch('/admin/users/:id', validate(idParam, 'params'), validate(userUpdateSchema), asyncHandler(async (req, res) => {
+  const id = req.valid.params.id;
+  if (id === Number(req.user.id)) throw new HttpError(400, 'CANNOT_SELF');
+  const { role, blocked } = req.valid.body;
+  const { rowCount } = await query(
+    `UPDATE users SET
+        role = COALESCE($2, role),
+        is_blocked = COALESCE($3, is_blocked),
+        blocked_at = CASE WHEN $3 IS TRUE THEN now() WHEN $3 IS FALSE THEN NULL ELSE blocked_at END,
+        updated_at = now()
+      WHERE id = $1`,
+    [id, role ?? null, blocked ?? null]
+  );
+  if (!rowCount) throw new HttpError(404, 'USER_NOT_FOUND');
+  const { rows: [row] } = await query(`SELECT ${USER_COLS}, ${USER_COUNTS} FROM users u WHERE u.id = $1`, [id]);
+  res.json({ user: toAdminUser(row) });
+}));
+
+// DELETE /api/admin/users/:id — removes the account and its orders, reservations, reviews, favorites
+router.delete('/admin/users/:id', validate(idParam, 'params'), asyncHandler(async (req, res) => {
+  const id = req.valid.params.id;
+  if (id === Number(req.user.id)) throw new HttpError(400, 'CANNOT_SELF');
+  const { rows: [u] } = await query('SELECT role FROM users WHERE id = $1', [id]);
+  if (!u) throw new HttpError(404, 'USER_NOT_FOUND');
+  if (u.role === 'admin') throw new HttpError(409, 'ADMIN_DELETE');
+  await query('DELETE FROM users WHERE id = $1', [id]);
+  res.json({ ok: true });
+}));
+
 export default router;

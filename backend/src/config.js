@@ -29,6 +29,7 @@ export const config = {
     pass: env.SMTP_PASS || ''
   },
   brevoApiKey: env.BREVO_API_KEY || '',
+
   mailFrom: env.MAIL_FROM || 'Tastewise by AFA <no-reply@tastewise.az>',
 
   // Email verification / password reset codes
@@ -36,7 +37,7 @@ export const config = {
     length: 6,
     ttlMinutes: 10,
     maxAttempts: 5,
-    resendCooldownSeconds: 60
+    resendCooldownSeconds: 120
   },
 
   // Online orders (paid on pickup / delivery)
@@ -58,8 +59,14 @@ export const config = {
     firstSlot: '10:00',
     lastSlot: '22:00',
     maxDaysAhead: 60,
-    maxActivePerUser: 3
-  }
+    maxActivePerUser: 3,
+    reminderLeadMinutes: 90    // reminder email goes out 1.5 hours before the reservation
+  },
+
+  // Secret for GET/POST /api/cron/reminders (external pinger on hosts that sleep). Empty = endpoint disabled.
+  cronSecret: env.CRON_SECRET || '',
+  // Built-in reminder check every minute (set REMINDERS=off to disable)
+  remindersEnabled: (env.REMINDERS || 'on') !== 'off'
 };
 
 // In development without SMTP, the API also returns the code in the response so the

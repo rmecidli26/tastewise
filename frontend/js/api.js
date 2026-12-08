@@ -80,6 +80,7 @@ const api = {
   removeFavorite: dishId => request(`/me/favorites/${dishId}`, { method: 'DELETE' }),
 
   // reservations
+  availability: date => request('/reservations/availability', { query: { date } }),
   reserve: body => request('/reservations', { method: 'POST', body }),
   myReservations: () => request('/me/reservations'),
   cancelReservation: id => request(`/me/reservations/${id}/cancel`, { method: 'POST' }),
@@ -97,7 +98,11 @@ const api = {
   adminReservations: query => request('/admin/reservations', { query }),
   adminUpdateReservation: (id, body) => request(`/admin/reservations/${id}`, { method: 'PATCH', body }),
   adminOrders: query => request('/admin/orders', { query }),
-  adminUpdateOrder: (id, body) => request(`/admin/orders/${id}`, { method: 'PATCH', body })
+  adminUpdateOrder: (id, body) => request(`/admin/orders/${id}`, { method: 'PATCH', body }),
+  adminUsers: query => request('/admin/users', { query }),
+  adminUser: id => request(`/admin/users/${id}`),
+  adminUpdateUser: (id, body) => request(`/admin/users/${id}`, { method: 'PATCH', body }),
+  adminDeleteUser: id => request(`/admin/users/${id}`, { method: 'DELETE' })
 };
 
 window.api = api;

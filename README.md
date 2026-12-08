@@ -50,6 +50,18 @@ npm run make-admin -- you@example.com
 
 Admin `admin.html` səhifəsində rezervasiyaları təsdiqləyir / rədd edir; qonağa avtomatik email gedir.
 
+## Admin: istifadəçilərin idarəsi
+
+Admin hesabı ilə daxil olduqdan sonra yuxarıdakı menyudan **İstifadəçilər** (`admin-users.html`) səhifəsini açın.
+
+- Ad, email və ya telefon üzrə axtarış; rol (istifadəçi / admin) və vəziyyət (aktiv, bloklanıb, təsdiqlənməyib) üzrə filtr.
+- **Ətraflı:** sifariş, rezervasiya, rəy sayı, son sifarişlər və rezervasiyalar.
+- **Admin et / Adminlikdən çıxar**, **Blokla / Blokdan çıxar**, **Hesabı sil**.
+- Bloklanmış istifadəçi dərhal sistemdən çıxarılır və yenidən daxil ola bilmir.
+- Öz hesabınızı dəyişmək və admin hesabını silmək olmaz (əvvəlcə rolu “istifadəçi”yə çevirin).
+
+API: `GET /api/admin/users`, `GET|PATCH|DELETE /api/admin/users/:id` (yalnız admin). Yeni sütunlar `008_admin_users.sql` miqrasiyası ilə əlavə olunur; deploy zamanı `npm run migrate` onu avtomatik tətbiq edir.
+
 ## Menyunu dəyişmək
 
 Menyu `backend/seeds/menu.json` faylındadır (restoran, kateqoriyalar, yeməklər, inqrediyentlər, allergenlər). Faylı dəyişib `npm run seed` işlədin. Seed təkrar işə salına bilər: yeməklər `slug` ilə yenilənir, rəylər və sevimlilər silinmir. Fayldan çıxarılan yemək silinmir, sadəcə gizlədilir.
@@ -107,7 +119,7 @@ tastewise/
 | --- | --- | --- | --- |
 | POST | `/api/auth/register` | — | Hesab + email kodu |
 | POST | `/api/auth/verify-email` | — | `{ email, code }` → təsdiq + giriş |
-| POST | `/api/auth/resend-code` | — | Yeni kod (60 san. gözləmə) |
+| POST | `/api/auth/resend-code` | — | Yeni kod (2 dəq. gözləmə) |
 | POST | `/api/auth/login` · `/logout` | — | Sessiya cookie (`remember: true` → 30 gün, yoxsa brauzer bağlananda bitir) |
 | GET | `/api/auth/me` | — | `{ user }` və ya `{ user: null }` |
 | POST | `/api/auth/forgot-password` · `/reset-password` | — | Şifrə bərpası kodu |
@@ -119,7 +131,9 @@ tastewise/
 | GET · PATCH | `/api/me/profile` | ✔ | Profil (ad, telefon, şəhər) + fəaliyyət sayları |
 | POST | `/api/me/password` | ✔ | Şifrəni dəyiş (digər cihazlarda çıxış edilir) |
 | GET · PUT · DELETE | `/api/me/favorites[/:dishId]` | ✔ | Sevimlilər |
-| POST | `/api/reservations` | ✔ | Rezervasiya sorğusu |
+| GET | `/api/reservations/availability?date=` | — | Masalar + həmin gün tutulmuş vaxtlar (anonim) |
+| POST | `/api/reservations` | ✔ | Rezervasiya (`tableIds` ixtiyari — verilməsə avtomatik seçilir) |
+| GET · POST | `/api/cron/reminders` | `CRON_SECRET` | Xatırlatma emailləri (xarici pinger üçün) |
 | GET · POST | `/api/me/reservations` · `/:id/cancel` | ✔ | Öz rezervasiyaları |
 | GET · PATCH | `/api/admin/reservations[/:id]` | admin | Təsdiq / rədd |
 | POST | `/api/newsletter` | — | `{ email }` — xəbər abunəsi |
@@ -133,7 +147,7 @@ Xəta formatı: `{ "error": { "code": "INVALID_CODE", "message": "...", "details
 ## Təhlükəsizlik qeydləri
 
 - Şifrələr `bcrypt` (12 raund), təsdiq kodları peppered SHA-256 kimi saxlanır.
-- Kod 10 dəqiqə keçərlidir, 5 səhv cəhddən sonra bloklanır, yeni kod 60 saniyədən tez istənilmir.
+- Kod 10 dəqiqə keçərlidir, 5 səhv cəhddən sonra bloklanır, yeni kod 2 dəqiqədən tez istənilmir.
 - Sessiya: JWT `httpOnly`, `SameSite=Lax`, production-da `Secure` cookie; şifrə dəyişəndə köhnə sessiyalar etibarsız olur.
 - Auth endpoint-lərinə IP üzrə limit (15 dəq / 30 sorğu), `helmet` başlıqları, parametrli SQL.
 
@@ -144,6 +158,13 @@ Xəta formatı: `{ "error": { "code": "INVALID_CODE", "message": "...", "details
 3. SMTP məlumatları.
 4. `npm ci && npm run migrate && npm run seed && npm start` (HTTPS arxasında).
 
+
+## Masa xəritəsi, təqvim və xatırlatma
+- Masalar `backend/seeds/tables.json`-dadır (kod, yer sayı, xəritədə x/y). `npm run seed` onları bazaya yazır; yeni masa əlavə etmək üçün faylı dəyişib yenidən seed edin.
+- Rezervasiya masanı **2 saat** (`duration_min`) tutur. Eyni masa üst-üstə düşən vaxtda bir daha verilmir (bazada gün üzrə advisory lock ilə, 409 qaytarılır). Boz masa = həmin saatda tutulub.
+- Qonaq sayına görə ən uyğun masa (və ya bir neçə masa) avtomatik seçilir; istifadəçi xəritədə özü də dəyişə bilər.
+- Rezervasiya **təsdiqlənibsə**, vaxtdan ~2 saat əvvəl emailə xatırlatma gedir (restoran, vaxt, masa, qonaq sayı; istifadəçinin dilində). Server hər dəqiqə yoxlayır (`REMINDERS=off` ilə söndürülür).
+- Render pulsuz planda server yatır, ona görə `https://SAYT/api/cron/reminders?key=CRON_SECRET` ünvanını xarici xidmətlə (məs. cron-job.org) hər 5 dəqiqədən bir çağırın.
 
 ## Onlayn sifariş
 
@@ -156,3 +177,16 @@ Səbət brauzerdə saxlanılır. Sifariş üçün hesaba daxil olmaq lazımdır.
 | `ORDER_NOTIFY_EMAIL` | Yeni sifariş gələndə restorana email (məs. `info@afa-restaurant.az`) |
 | `DELIVERY_FEE` | Çatdırılma haqqı, ₼ (default `0` — pulsuz) |
 | `ORDER_MIN_TOTAL` | Çatdırılma üçün minimum sifariş, ₼ (default `0`) |
+
+
+## Sifariş növləri (masada / özü götürmə / çatdırılma)
+
+| Növ | `fulfillment` | Nə tələb olunur | Çatdırılma haqqı | Vaxt seçimi |
+|---|---|---|---|---|
+| Restoranda (masada) | `dinein` | masa nömrəsi (telefon ixtiyari) | yox | yox, dərhal |
+| Özü götürmə | `pickup` | telefon | yox | ən tez və ya seçilmiş vaxt |
+| Çatdırılma | `delivery` | ünvan + telefon | `DELIVERY_FEE` | ən tez və ya seçilmiş vaxt |
+
+- Masalardakı QR kod `order.html?table=7` ünvanına yönəlir; masa nömrəsi avtomatik doldurulur.
+- Admin sifariş səhifəsində hər növün öz nişanı var; "hazırdır" statusu masada üçün "Masaya göndər", çatdırılma üçün "Yola sal" olur.
+- Miqrasiya `009_dine_in_orders.sql` yalnız yeni sütun (`table_no`) əlavə edir və yoxlama qaydalarını yeniləyir; köhnə sifarişlər dəyişmir.

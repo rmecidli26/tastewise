@@ -103,6 +103,21 @@ async function main() {
       [restaurant.id, seededSlugs]
     );
 
+    // Floor plan: upsert by table code (existing reservations keep their tables)
+    try {
+      const plan = JSON.parse(await fs.readFile(path.resolve(__dirname, '../../seeds/tables.json'), 'utf8'));
+      for (const tb of plan.tables) {
+        await db.query(
+          `INSERT INTO restaurant_tables (restaurant_id, code, seats, zone, shape, x, y)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (restaurant_id, code) DO UPDATE SET
+             seats = EXCLUDED.seats, zone = EXCLUDED.zone, shape = EXCLUDED.shape, x = EXCLUDED.x, y = EXCLUDED.y`,
+          [restaurant.id, tb.code, tb.seats, tb.zone || 'main', tb.shape || 'rect', tb.x, tb.y]
+        );
+      }
+      console.log(`Seeded ${plan.tables.length} tables.`);
+    } catch (err) { if (err.code !== 'ENOENT') throw err; }
+
     console.log(`Seeded ${data.restaurant.name}: ${data.categories.length} categories, ${data.dishes.length} dishes, ${Object.keys(ingredientIds).length} ingredients.`);
   });
   await pool.end();

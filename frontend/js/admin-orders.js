@@ -7,12 +7,12 @@
   let status = 'active';
   let knownPending = null; // ids seen on the last refresh, to spot new orders
 
-  const label = o => t(`ostatus.${o.status === 'ready' && o.fulfillment === 'delivery' ? 'onTheWay' : o.status}`);
+  const label = o => t(`ostatus.${o.status === 'ready' && o.fulfillment !== 'pickup' ? ({ delivery: 'onTheWay', dinein: 'served' })[o.fulfillment] : o.status}`);
   const when = d => `${I18N.fmtDate(new Date(d), { day: 'numeric', month: 'short' })}, ${new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Baku' })}`;
   const actions = o => {
     const b = (s, key, cls = 'btn-primary') => `<button type="button" class="btn ${cls} btn-sm" data-id="${o.id}" data-status="${s}">${escapeHTML(t(key))}</button>`;
     if (o.status === 'pending') return b('confirmed', 'aorders.confirm') + b('declined', 'aorders.decline', 'btn-danger');
-    if (o.status === 'confirmed') return b('ready', o.fulfillment === 'delivery' ? 'aorders.send' : 'aorders.ready') + b('declined', 'aorders.decline', 'btn-danger');
+    if (o.status === 'confirmed') return b('ready', { delivery: 'aorders.send', dinein: 'aorders.serve' }[o.fulfillment] || 'aorders.ready') + b('declined', 'aorders.decline', 'btn-danger');
     if (o.status === 'ready') return b('completed', 'aorders.complete');
     return '';
   };
@@ -44,9 +44,9 @@
             <div>
               <h4>${escapeHTML(t('aorders.customer'))}</h4>
               <p>${escapeHTML(o.user.name)}<br /><span class="muted">${escapeHTML(o.user.email)}</span><br />
-                <a class="link" href="tel:${escapeHTML(o.phone.replace(/[^\d+]/g, ''))}">${escapeHTML(o.phone)}</a></p>
+                ${o.phone ? `<a class="link" href="tel:${escapeHTML(o.phone.replace(/[^\d+]/g, ''))}">${escapeHTML(o.phone)}</a>` : ''}</p>
               <h4>${escapeHTML(t('aorders.how'))}</h4>
-              <p>${escapeHTML(t(o.fulfillment === 'delivery' ? 'order.deliveryOpt' : 'order.pickup'))}${o.address ? `<br /><strong>${escapeHTML(o.address)}</strong>` : ''}</p>
+              <p><span class="ftype ftype-${o.fulfillment}">${escapeHTML(t(`order.type.${o.fulfillment}`))}</span>${o.tableNo ? `<br /><strong>${escapeHTML(t('order.tableNo', { table: o.tableNo }))}</strong>` : ''}${o.address ? `<br /><strong>${escapeHTML(o.address)}</strong>` : ''}</p>
               <h4>${escapeHTML(t('aorders.when'))}</h4>
               <p><strong>${escapeHTML(o.time ? (o.timeTomorrow ? t('account.orderTimeTomorrow', { time: o.time }) : o.time) : t('order.asap'))}</strong></p>
               <h4>${escapeHTML(t('order.payTitle'))}</h4>

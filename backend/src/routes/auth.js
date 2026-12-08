@@ -45,7 +45,7 @@ const resetSchema = z.object({ email, code, password });
 // ---------- Helpers ----------
 const findUserByEmail = async addr =>
   (await query(
-    `SELECT id, full_name, email, password_hash, role, phone, city, email_verified_at, created_at
+    `SELECT id, full_name, email, password_hash, role, phone, city, email_verified_at, created_at, is_blocked
        FROM users WHERE email = $1`,
     [addr]
   )).rows[0] || null;
@@ -144,6 +144,7 @@ router.post('/login', authLimiter, validate(loginSchema), asyncHandler(async (re
   const user = await findUserByEmail(addr);
   const ok = await bcrypt.compare(pwd, user?.password_hash || DUMMY_HASH);
   if (!user || !ok) throw new HttpError(401, 'INVALID_CREDENTIALS');
+  if (user.is_blocked) throw new HttpError(403, 'ACCOUNT_BLOCKED');
 
   // Emails follow the language the user last used on the site
   await query('UPDATE users SET locale = $2 WHERE id = $1 AND locale <> $2', [user.id, req.lang]);
@@ -156,6 +157,7 @@ router.post('/login', authLimiter, validate(loginSchema), asyncHandler(async (re
     });
   }
 
+  await query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
   startSession(res, user, { remember });
   res.json({ user: publicUser(user) });
 }));

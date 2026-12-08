@@ -114,6 +114,36 @@ export async function sendReservationStatusEmail(user, reservation) {
   });
 }
 
+/** Sent 1.5 hours before a confirmed reservation: restaurant, time and table(s). */
+export async function sendReservationReminderEmail(user, reservation) {
+  const lang = user.locale || 'az';
+  const tz = config.reservations.timeZone;
+  const dateOnly = new Intl.DateTimeFormat(LOCALES[lang], { dateStyle: 'full', timeZone: tz }).format(new Date(reservation.reserved_at));
+  const time = new Intl.DateTimeFormat(LOCALES[lang], { timeStyle: 'short', timeZone: tz }).format(new Date(reservation.reserved_at));
+  const when = `${dateOnly}, ${time}`;
+  const tables = (reservation.tables || []).map(x => `${x.code} (${x.seats})`).join(', ');
+  const vars = { when, time, name: user.full_name };
+  const tr = key => t(lang, `mail.rem.${key}`, vars);
+  const rows = [
+    [tr('restaurant'), 'AFA Restaurant'],
+    [tr('time'), when],
+    ...(tables ? [[tr('table'), tables]] : []),
+    [tr('guests'), String(reservation.guests)]
+  ];
+  await sendMail({
+    to: user.email,
+    subject: tr('subject'),
+    text: `${tr('line')}\n\n${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${tr('foot')}`,
+    html: layout(lang, tr('title'), `
+      <p style="margin:0 0 12px">${escapeHtml(tr('line'))}</p>
+      <table style="width:100%;border-collapse:collapse;margin:0 0 12px">${rows.map(([k, v]) => `
+        <tr><td style="padding:8px 0;border-bottom:1px solid #f0dcd5;color:#6e5559">${escapeHtml(k)}</td>
+            <td style="padding:8px 0;border-bottom:1px solid #f0dcd5;text-align:right"><strong>${escapeHtml(v)}</strong></td></tr>`).join('')}
+      </table>
+      <p style="margin:0;color:#6e5559">${escapeHtml(tr('foot'))}</p>`)
+  });
+}
+
 /* ---------- Orders ---------- */
 const azn = n => `${Number(n).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')} ₼`;
 
@@ -137,11 +167,14 @@ function orderText(lang, order) {
   return lines.join('\n');
 }
 function orderInfo(lang, order) {
-  const how = t(lang, `mail.order.${order.fulfillment}`);
+  const how = order.fulfillment === 'dinein'
+    ? t(lang, 'mail.order.dinein', { table: order.tableNo })
+    : t(lang, `mail.order.${order.fulfillment}`);
   const card = order.card ? `${order.card.brand.toUpperCase()} •••• ${order.card.last4}${order.paymentTest ? ' · TEST' : ''}` : '';
   const pay = t(lang, `mail.order.pay.${order.payment}`, { card });
   const when = order.time ? t(lang, order.timeTomorrow ? 'mail.order.timeTomorrow' : 'mail.order.time', { time: order.time }) : t(lang, 'mail.order.asap');
-  return [how + (order.address ? `: ${order.address}` : ''), when, pay, `${t(lang, 'mail.order.phone')}: ${order.phone}`];
+  return [how + (order.address ? `: ${order.address}` : ''), ...(order.fulfillment === 'dinein' ? [] : [when]), pay,
+    ...(order.phone ? [`${t(lang, 'mail.order.phone')}: ${order.phone}`] : [])];
 }
 
 /** Sent to the customer right after ordering. */
@@ -183,7 +216,7 @@ export async function sendNewOrderNotice(order) {
 /** Sent to the customer when the restaurant confirms, readies or declines an order. */
 export async function sendOrderStatusEmail(user, order) {
   const lang = user.locale || 'az';
-  const kind = order.status === 'ready' ? (order.fulfillment === 'delivery' ? 'onTheWay' : 'ready') : order.status;
+  const kind = order.status === 'ready' ? ({ delivery: 'onTheWay', dinein: 'served' }[order.fulfillment] || 'ready') : order.status;
   const vars = { id: order.id, name: user.full_name, note: order.adminNote };
   const line = t(lang, `mail.order.status.${kind}`, vars);
   const note = order.adminNote ? t(lang, 'mail.res.note', vars) : '';

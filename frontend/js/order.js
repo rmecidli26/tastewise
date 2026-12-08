@@ -171,8 +171,24 @@
     if (online) syncCardChoice();
   }
 
+  function syncFulfillment() {
+    const f = form.fulfillment.value;
+    $('#addressField').hidden = f !== 'delivery';
+    $('#tableField').hidden = f !== 'dinein';
+    $('#whenStep').hidden = f === 'dinein';
+    form.phone.required = f !== 'dinein';
+    [...form.querySelectorAll('.co-step:not([hidden]) .co-num')].forEach((n, i) => { n.textContent = i + 1; });
+    totals();
+  }
+  // QR code on the table: order.html?table=7
+  const qTable = new URLSearchParams(location.search).get('table');
+  if (qTable && /^[A-Za-z0-9-]{1,10}$/.test(qTable)) {
+    const r = form.querySelector('input[name="fulfillment"][value="dinein"]');
+    if (r) { r.checked = true; form.tableNo.value = qTable.toUpperCase(); syncFulfillment(); }
+  }
+
   form.addEventListener('change', e => {
-    if (e.target.name === 'fulfillment') { $('#addressField').hidden = form.fulfillment.value !== 'delivery'; totals(); }
+    if (e.target.name === 'fulfillment') syncFulfillment();
     if (e.target.name === 'when') { $('#timeField').hidden = form.when.value !== 'later'; if (form.when.value === 'later') fillTimes(); }
     if (e.target.name === 'day') { $('#slotsEmpty').hidden = true; $('#time').value = ''; fillTimes(); }
     if (e.target.name === 'payment') syncPayment();
@@ -212,15 +228,16 @@
     $('#cardError').textContent = '';
     const items = cart.items();
     if (!items.length) return;
-    if (form.when.value === 'later' && !checkTime()) { $('#time').focus(); return; }
+    if (form.fulfillment.value !== 'dinein' && form.when.value === 'later' && !checkTime()) { $('#time').focus(); return; }
 
     const body = {
       items: items.map(i => ({ dishId: i.dishId, variant: i.variant, quantity: i.quantity })),
       fulfillment: form.fulfillment.value,
       payment: form.payment.value,
-      time: form.when.value === 'later' ? form.time.value : 'asap',
+      time: form.fulfillment.value !== 'dinein' && form.when.value === 'later' ? form.time.value : 'asap',
       day: form.when.value === 'later' ? form.day.value : 'today',
       address: form.address.value,
+      tableNo: form.tableNo.value,
       phone: form.phone.value,
       note: form.note.value
     };
@@ -269,7 +286,7 @@
         <p>${escapeHTML(t('order.doneText'))}</p>
         <ul class="done-items">${order.items.map(i => `<li><span>${escapeHTML(i.name)}${i.variantLabel ? ` · ${escapeHTML(i.variantLabel)}` : ''} × ${i.quantity}</span><strong>${escapeHTML(price(i.lineTotal))}</strong></li>`).join('')}
           <li class="done-total"><span>${escapeHTML(t('order.total'))}</span><strong>${escapeHTML(price(order.total))}</strong></li></ul>
-        <p class="done-meta">${escapeHTML(order.time ? t(order.timeTomorrow ? 'account.orderTimeTomorrow' : 'account.orderTime', { time: order.time }) : t('order.asap'))} · ${escapeHTML(payLine)}</p>
+        <p class="done-meta">${escapeHTML(order.fulfillment === 'dinein' ? t('order.tableNo', { table: order.tableNo }) : order.time ? t(order.timeTomorrow ? 'account.orderTimeTomorrow' : 'account.orderTime', { time: order.time }) : t('order.asap'))} · ${escapeHTML(payLine)}</p>
         <div class="done-actions">
           <a class="btn btn-primary" href="account.html#orders">${escapeHTML(t('account.orders'))} ${I.arrow}</a>
           <a class="btn btn-ghost" href="explore.html">${escapeHTML(t('order.browse'))}</a>

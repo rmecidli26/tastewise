@@ -439,7 +439,7 @@
           <a href="favorites.html">${escapeHTML(t('user.favorites'))}</a>
           <a href="account.html#orders">${escapeHTML(t('user.orders'))}</a>
           <a href="account.html#reservations">${escapeHTML(t('user.reservations'))}</a>
-          ${me.role === 'admin' ? `<a href="admin-orders.html">${escapeHTML(t('user.adminOrders'))}</a><a href="admin.html">${escapeHTML(t('user.admin'))}</a>` : ''}
+          ${me.role === 'admin' ? `<a href="admin-orders.html">${escapeHTML(t('user.adminOrders'))}</a><a href="admin.html">${escapeHTML(t('user.admin'))}</a><a href="admin-users.html">${escapeHTML(t('user.adminUsers'))}</a>` : ''}
           <button type="button" id="logoutBtn">${escapeHTML(t('user.logout'))}</button>
         </div>
       </div>`;

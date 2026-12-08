@@ -1,0 +1,132 @@
+{
+ "tables": [
+  {
+   "code": "W1",
+   "seats": 2,
+   "x": 130,
+   "y": 100,
+   "shape": "round",
+   "zone": "window"
+  },
+  {
+   "code": "W2",
+   "seats": 2,
+   "x": 290,
+   "y": 100,
+   "shape": "round",
+   "zone": "window"
+  },
+  {
+   "code": "W3",
+   "seats": 2,
+   "x": 450,
+   "y": 100,
+   "shape": "round",
+   "zone": "window"
+  },
+  {
+   "code": "A1",
+   "seats": 4,
+   "x": 130,
+   "y": 250,
+   "shape": "rect",
+   "zone": "main"
+  },
+  {
+   "code": "A2",
+   "seats": 4,
+   "x": 290,
+   "y": 250,
+   "shape": "rect",
+   "zone": "main"
+  },
+  {
+   "code": "A3",
+   "seats": 4,
+   "x": 450,
+   "y": 250,
+   "shape": "rect",
+   "zone": "main"
+  },
+  {
+   "code": "A4",
+   "seats": 4,
+   "x": 610,
+   "y": 250,
+   "shape": "rect",
+   "zone": "main"
+  },
+  {
+   "code": "B1",
+   "seats": 6,
+   "x": 160,
+   "y": 420,
+   "shape": "rect",
+   "zone": "main"
+  },
+  {
+   "code": "B2",
+   "seats": 6,
+   "x": 400,
+   "y": 420,
+   "shape": "rect",
+   "zone": "main"
+  },
+  {
+   "code": "B3",
+   "seats": 4,
+   "x": 640,
+   "y": 420,
+   "shape": "rect",
+   "zone": "main"
+  },
+  {
+   "code": "C1",
+   "seats": 2,
+   "x": 870,
+   "y": 110,
+   "shape": "round",
+   "zone": "terrace"
+  },
+  {
+   "code": "C2",
+   "seats": 2,
+   "x": 870,
+   "y": 200,
+   "shape": "round",
+   "zone": "terrace"
+  },
+  {
+   "code": "F1",
+   "seats": 8,
+   "x": 830,
+   "y": 350,
+   "shape": "rect",
+   "zone": "family"
+  },
+  {
+   "code": "F2",
+   "seats": 8,
+   "x": 830,
+   "y": 500,
+   "shape": "rect",
+   "zone": "family"
+  },
+  {
+   "code": "B4",
+   "seats": 6,
+   "x": 160,
+   "y": 555,
+   "shape": "rect",
+   "zone": "main"
+  },
+  {
+   "code": "B5",
+   "seats": 2,
+   "x": 400,
+   "y": 555,
+   "shape": "round",
+   "zone": "main"
+  }
+ ]
+}

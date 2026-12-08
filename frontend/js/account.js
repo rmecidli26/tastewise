@@ -101,7 +101,7 @@
             <div class="res-date"><span>${escapeHTML(I18N.fmtDate(d, { month: 'short' }))}</span><strong>${d.getDate()}</strong><span>${escapeHTML(I18N.fmtDate(d, { weekday: 'short' }))}</span></div>
             <div class="res-body">
               <h3>${r.time} · ${escapeHTML(t('account.guests', { n: r.guests }))} <span class="status status-${r.status}">${escapeHTML(t(`status.${r.status}`))}</span></h3>
-              <p>${escapeHTML(r.phone)}${r.note ? ` · ${escapeHTML(r.note)}` : ''}</p>
+              <p>${r.tables?.length ? `<span class="res-tables">${escapeHTML(t('map.yourTables', { tables: r.tables.map(x => `${x.code} (${x.seats})`).join(', ') }))}</span> · ` : ''}${escapeHTML(r.phone)}${r.note ? ` · ${escapeHTML(r.note)}` : ''}</p>
               ${r.adminNote ? `<p><strong>${escapeHTML(t('account.afaNote'))}</strong> ${escapeHTML(r.adminNote)}</p>` : ''}
             </div>
             <div>${r.canCancel ? `<button type="button" class="btn btn-danger btn-sm" data-cancel="${r.id}">${escapeHTML(t('account.cancel'))}</button>` : ''}</div>
@@ -125,7 +125,7 @@
 
   /* ---------- Orders ---------- */
   const ordersList = $('#ordersList');
-  const statusLabel = o => t(`ostatus.${o.status === 'ready' && o.fulfillment === 'delivery' ? 'onTheWay' : o.status}`);
+  const statusLabel = o => t(`ostatus.${o.status === 'ready' && o.fulfillment !== 'pickup' ? ({ delivery: 'onTheWay', dinein: 'served' })[o.fulfillment] : o.status}`);
   const timeOf = d => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Baku' });
   const dayKey = d => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Baku' });
   const dayLabel = d => {
@@ -159,7 +159,7 @@
           <header>
             <div>
               <h3>${escapeHTML(t('account.orderNo', { id: o.id }))} <span class="status ostatus-${o.status}">${escapeHTML(statusLabel(o))}</span></h3>
-              <p class="muted">${timeOf(o.createdAt)} · ${escapeHTML(t(o.fulfillment === 'delivery' ? 'order.deliveryOpt' : 'order.pickup'))} · ${escapeHTML(o.time ? t(o.timeTomorrow ? 'account.orderTimeTomorrow' : 'account.orderTime', { time: o.time }) : t('order.asap'))}</p>
+              <p class="muted">${timeOf(o.createdAt)} · ${escapeHTML(t(`order.type.${o.fulfillment}`))} · ${escapeHTML(o.fulfillment === 'dinein' ? t('order.tableNo', { table: o.tableNo }) : o.time ? t(o.timeTomorrow ? 'account.orderTimeTomorrow' : 'account.orderTime', { time: o.time }) : t('order.asap'))}</p>
               <p class="muted">${escapeHTML(payText(o))}</p>
             </div>
             <strong class="order-card-total">${escapeHTML(price(o.total))}</strong>

@@ -11,6 +11,8 @@
   // In development (no SMTP) the API returns the code — show it so the flow can be tested
   const devHint = code => code && toast(t('common.devCode', { code }));
 
+  const RESEND_SECONDS = 120; // 2 minutes, same as resendCooldownSeconds in backend/src/config.js
+
   /** Starts a countdown on a button, e.g. "Send a new code (45s)". */
   function cooldown(btn, seconds) {
     const base = btn.dataset.base || btn.textContent;
@@ -24,6 +26,8 @@
     };
     tick();
   }
+
+
 
   /* ---------- Log in ---------- */
   if (page === 'login') {
@@ -162,15 +166,15 @@
         const res = await api.resendCode(addr);
         showMsg(msg, t('verify.newSent'), 'success');
         devHint(res.devCode);
-        cooldown(resend, 60);
+        cooldown(resend, RESEND_SECONDS);
       } catch (err) {
         showMsg(msg, err.message);
         if (err.details?.retryAfter) cooldown(resend, err.details.retryAfter);
         else resend.disabled = false;
       }
     });
-    // A code was just sent by register/login: wait out the rest of the 60 s before allowing a resend
-    const wait = Math.ceil(60 - store.secondsSinceSent());
+    // A code was just sent by register/login: wait out the rest of the 2 minutes before allowing a resend
+    const wait = Math.ceil(RESEND_SECONDS - store.secondsSinceSent());
     if (wait > 0) cooldown(resend, wait);
   }
 
@@ -198,7 +202,7 @@
         const pill = Object.assign(document.createElement('span'), { className: 'email-pill', textContent: email });
         $('#forgotIntro').replaceChildren(I18N.tNodes('forgot.sent', { email: pill }));
         reset.code.focus();
-        cooldown($('#resendReset'), 60);
+        cooldown($('#resendReset'), RESEND_SECONDS);
       } catch (err) {
         showFieldErrors(forgot, Array.isArray(err.details) ? err.details : []);
         showMsg($('#formMsg'), err.message);
@@ -227,7 +231,7 @@
     $('#resendReset').addEventListener('click', async e => {
       const btn = e.currentTarget;
       btn.disabled = true;
-      try { await sendCode(); showMsg($('#resetMsg'), t('forgot.newSent'), 'success'); cooldown(btn, 60); }
+      try { await sendCode(); showMsg($('#resetMsg'), t('forgot.newSent'), 'success'); cooldown(btn, RESEND_SECONDS); }
       catch (err) { showMsg($('#resetMsg'), err.message); btn.disabled = false; }
     });
   }

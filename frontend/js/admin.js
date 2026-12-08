@@ -14,7 +14,7 @@
         <tr>
           <td><strong>${escapeHTML(I18N.fmtDate(new Date(`${r.date}T12:00:00`), { day: 'numeric', month: 'short', year: 'numeric' }))}</strong><br />${escapeHTML(r.time)}</td>
           <td>${escapeHTML(r.user.name)}<br /><span class="muted">${escapeHTML(r.user.email)}</span><br /><a class="link" href="tel:${escapeHTML(r.phone.replace(/[^\d+]/g, ''))}">${escapeHTML(r.phone)}</a></td>
-          <td>${r.guests}</td>
+          <td>${r.guests}${r.tables?.length ? `<br /><span class="res-tables">${escapeHTML(r.tables.map(x => x.code).join(', '))}</span>` : ''}</td>
           <td style="max-width:240px">${escapeHTML(r.note) || '<span class="muted">—</span>'}${r.adminNote ? `<br /><em class="muted">${escapeHTML(t('admin.you', { note: r.adminNote }))}</em>` : ''}</td>
           <td><span class="status status-${r.status}">${escapeHTML(t(`status.${r.status}`))}</span></td>
           <td><div class="actions">

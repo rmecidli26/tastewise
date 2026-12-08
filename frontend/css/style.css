@@ -1311,3 +1311,11 @@ button.stat-box:hover { border-color: var(--burgundy); }
 .res-map { grid-column: 1 / -1; margin-top: .3rem; }
 .res-map-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .5rem; }
 .hint strong { color: var(--burgundy); }
+
+/* Filters: the sidebar scrolls on its own while the mouse is over it; over the results the page scrolls */
+@media (min-width: 1025px) {
+  .filter-panel { align-self: start; max-height: calc(100vh - 2rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rose-deep) transparent; }
+  .filter-panel::-webkit-scrollbar { width: 6px; }
+  .filter-panel::-webkit-scrollbar-thumb { background: var(--rose-deep); border-radius: 6px; }
+}
+

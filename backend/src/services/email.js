@@ -117,6 +117,26 @@ export async function sendReservationStatusEmail(user, reservation) {
   });
 }
 
+/** Cancellation notice. by: 'user' (guest cancelled it) or 'admin' (restaurant deleted it with the guest's code). */
+export async function sendReservationCancelledEmail(user, reservation, by = 'user') {
+  const lang = user.locale || 'az';
+  const when = new Intl.DateTimeFormat(LOCALES[lang], {
+    dateStyle: 'full', timeStyle: 'short', timeZone: config.reservations.timeZone
+  }).format(new Date(reservation.reserved_at));
+  const vars = { when, guests: reservation.guests, name: user.full_name };
+  const tr = key => t(lang, `mail.rescan.${key}`, vars);
+  const line = tr(by === 'admin' ? 'lineAdmin' : 'line');
+  await sendMail({
+    to: user.email,
+    subject: tr('subject'),
+    text: `${t(lang, 'mail.hi', vars)}\n\n${line}\n\n${tr('foot')}`,
+    html: layout(lang, tr('title'), `
+      <p style="margin:0 0 6px">${escapeHtml(t(lang, 'mail.hi', vars))}</p>
+      <p style="margin:0 0 12px">${escapeHtml(line)}</p>
+      <p style="margin:0;color:#6e5559;font-size:14px">${escapeHtml(tr('foot'))}</p>`)
+  });
+}
+
 /** Sent right after a guest sends a reservation request: details + "we'll confirm soon". */
 export async function sendReservationReceivedEmail(user, reservation) {
   const lang = user.locale || 'az';

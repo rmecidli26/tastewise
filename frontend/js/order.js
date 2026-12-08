@@ -317,6 +317,11 @@
   }
 
   try { settings = { ...settings, ...(await api.orderConfig()) }; } catch { /* keep defaults */ }
+  // Suggest the table names from the restaurant map (A1, B2 …) when ordering at the table
+  api.availability(settings.days?.today?.date || new Date().toISOString().slice(0, 10)).then(d => {
+    const dl = document.getElementById('tableCodes');
+    if (dl) dl.innerHTML = (d.tables || []).map(x => `<option value="${x.code}">${x.seats}</option>`).join('');
+  }).catch(() => {});
   render();
   await refreshCart();
   setupGate();

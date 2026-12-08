@@ -49,7 +49,8 @@
                   </div>
                   <div class="form-field" id="tableField" hidden>
                     <label for="tableNo" data-i18n="order.table"></label>
-                    <input class="input" id="tableNo" name="tableNo" maxlength="10" inputmode="text" autocomplete="off" data-i18n-attr="placeholder:order.tablePh" />
+                    <input class="input" id="tableNo" name="tableNo" list="tableCodes" maxlength="10" inputmode="text" autocomplete="off" data-i18n-attr="placeholder:order.tablePh" />
+                      <datalist id="tableCodes"></datalist>
                     <span class="field-error"></span>
                   </div>
                   <div class="form-field" id="addressField" hidden>

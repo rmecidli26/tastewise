@@ -46,7 +46,8 @@ export const config = {
     minTotal: Number(env.ORDER_MIN_TOTAL || 0),       // AZN, minimum food total for delivery
     maxActivePerUser: 5,
     notifyEmail: env.ORDER_NOTIFY_EMAIL || '',        // restaurant inbox for new orders (optional)
-    cancelMinutes: 5,                                  // customer can cancel a pending order this long
+    cancelMinutes: 5,                                  // (legacy) kept for the API; pending orders can now be cancelled until accepted
+    cancelCutoffMinutes: 150,                          // a confirmed scheduled order can be cancelled until 2.5 h before its time
     // "test" = card form works but no money is taken (until a provider such as Payriff/Epoint is connected)
     // "off"  = hide card payment on the site
     cardPayments: env.CARD_PAYMENTS === 'off' ? 'off' : 'test',
@@ -60,8 +61,12 @@ export const config = {
     lastSlot: '22:00',
     maxDaysAhead: 60,
     maxActivePerUser: 3,
-    reminderLeadMinutes: 120   // reminder email goes out 2 hours before the reservation
+    reminderLeadMinutes: 120,  // reminder email goes out 2 hours before the reservation
+    cancelCutoffMinutes: 150   // a confirmed reservation can be cancelled until 2.5 h before it
   },
+
+  // Pending reservations and orders are confirmed automatically after this many minutes (0 = off) and the guest is emailed
+  autoConfirmMinutes: Number(env.AUTO_CONFIRM_MINUTES ?? 20),
 
   // Opening hours (restaurant time). A "day" runs from opening until closing, which may be after midnight.
   // HOURS_OVERRIDES="2026-12-08=01:00,2026-12-31=03:00" sets a different closing time for single dates.

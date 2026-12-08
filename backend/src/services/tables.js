@@ -23,10 +23,17 @@ export const busyOnDate = (db, restaurantId, date, excludeId = null) => db.query
      FROM reservations rs JOIN reservation_tables rt ON rt.reservation_id = rs.id
     WHERE rs.restaurant_id = $1 AND rs.status IN ('pending', 'confirmed')
       AND (($4::bigint IS NULL) OR rs.id <> $4)
-      AND ((rs.reserved_at AT TIME ZONE $3) - make_interval(hours => $5))::date = $2::date`,
+      AND ((rs.reserved_at AT TIME ZONE $3) - make_interval(hours => $5))::date = $2::date
+   UNION ALL
+   -- a guest who orders at table B2 sits there: the table is taken for 2 hours from the order
+   SELECT tb.id AS table_id,
+          (EXTRACT(EPOCH FROM ((o.created_at AT TIME ZONE $3) - $2::date::timestamp)) / 60)::int AS start_min,
+          ${DEFAULT_DURATION}::smallint AS duration_min
+     FROM orders o JOIN restaurant_tables tb ON tb.restaurant_id = $1 AND tb.is_active AND upper(tb.code) = upper(o.table_no)
+    WHERE o.fulfillment = 'dinein' AND o.status IN ('pending', 'confirmed', 'ready', 'completed')
+      AND ((o.created_at AT TIME ZONE $3) - make_interval(hours => $5))::date = $2::date`,
   [restaurantId, date, timeZone, excludeId, DAY_SHIFT]
 ).then(r => r.rows.map(b => ({ tableId: Number(b.table_id), from: b.start_min, to: b.start_min + b.duration_min })));
-
 
 /** Ids of the tables that are taken at some moment of [start, start + duration). */
 export function takenIds(busy, startMin, duration = DEFAULT_DURATION) {

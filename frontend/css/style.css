@@ -1322,3 +1322,6 @@ button.stat-box:hover { border-color: var(--burgundy); }
 .floor-legend .live { margin-left: auto; color: var(--green); }
 .floor-legend .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; animation: livepulse 1.6s ease-in-out infinite; }
 @keyframes livepulse { 50% { opacity: .25; transform: scale(.7); } }
+
+.cancel-rule { margin: 0 0 .8rem; font-size: .92rem; }
+.cancel-late { font-size: .85rem; max-width: 190px; }

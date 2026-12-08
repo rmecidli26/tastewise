@@ -173,6 +173,11 @@ Xəta formatı: `{ "error": { "code": "INVALID_CODE", "message": "...", "details
 - Admin rezervasiyanı silmək istəyəndə kod **rezervasiya sahibinin emailinə** gedir; admin sahibdən kodu alıb daxil edir (`POST /api/admin/reservations/:id/delete-code` və `/delete`). Öz rezervasiyasını silən admin üçün kod tələb olunmur.
 - İstifadəçi «Rezervasiyalarım»da xəritədə masasını görür və `PUT /api/me/reservations/:id/tables` ilə dəyişə bilər.
 
+## Ləğvetmə, avtomatik təsdiq, masa toqquşması
+- **Ləğv:** istifadəçi rezervasiyanı/sifarişi təsdiqdən əvvəl istənilən vaxt, təsdiqdən sonra isə vaxtına **2,5 saatdan çox** qalanda ləğv edə bilər (`cancelCutoffMinutes: 150`, `config.js`). Hər ləğvdə (istifadəçi və ya admin silməsi) istifadəçiyə email gedir.
+- **Avtomatik təsdiq:** admin 20 dəqiqə ərzində cavab verməsə, gözləyən rezervasiya və sifarişlər sistem tərəfindən təsdiqlənir və istifadəçiyə «təsdiqləndi» emaili gedir (`AUTO_CONFIRM_MINUTES`, standart 20, `0` = söndürülüb). Server hər dəqiqə yoxlayır; Render pulsuz planda `/api/cron/reminders?key=CRON_SECRET` ünvanını xarici xidmətlə hər 5 dəqiqədən bir çağırın (xatırlatma + avtomatik təsdiq eyni ünvanda işləyir).
+- **Masa toqquşması:** masada (`dinein`) verilən sifariş həmin masanı sifariş andan 2 saat tutur və xəritədə boz görünür, o vaxta həmin masa rezerv edilə bilməz. Əksinə, başqasının 2 saat içində rezerv etdiyi masadan masada sifariş vermək olmur (rezervasiya sahibi öz masasında sifariş verə bilər). Sifariş formasında masa adı xəritədəki kodla (A1, B2 …) yazılır.
+
 ## Onlayn sifariş
 
 Səbət brauzerdə saxlanılır. Sifariş üçün hesaba daxil olmaq lazımdır. Ödəniş təhvil zamanı edilir (nağd və ya kart), restorandan götürmə və ya çatdırılma seçilir. Bütün qiymətləri server bazadan özü hesablayır.

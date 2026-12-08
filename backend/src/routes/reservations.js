@@ -9,10 +9,10 @@ import { asyncHandler, HttpError } from '../middleware/errors.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth, requireVerified } from '../middleware/auth.js';
 import { availabilityLimiter } from '../middleware/rateLimit.js';
-import { sendReservationReceivedEmail } from '../services/email.js';
+import { sendReservationReceivedEmail, sendReservationCancelledEmail } from '../services/email.js';
 
 const router = Router();
-const { timeZone, maxDaysAhead, maxActivePerUser } = config.reservations;
+const { timeZone, maxDaysAhead, maxActivePerUser, cancelCutoffMinutes } = config.reservations;
 
 const reservationSchema = z.object({
   date: z.string({ required_error: 'v.date' }).regex(/^\d{4}-\d{2}-\d{2}$/, 'v.date'),
@@ -34,7 +34,9 @@ export const RESERVATION_SELECT = `
   rs.id, rs.reserved_at, rs.guests, rs.phone, rs.note, rs.status, rs.admin_note, rs.created_at,
   to_char(rs.reserved_at AT TIME ZONE '${timeZone}', 'YYYY-MM-DD') AS local_date,
   to_char(rs.reserved_at AT TIME ZONE '${timeZone}', 'HH24:MI')    AS local_time,
-  (rs.status IN ('pending', 'confirmed') AND rs.reserved_at > now()) AS can_cancel, rs.duration_min,
+  -- cancel: any time before it is confirmed; once confirmed, until 2.5 hours before the reservation
+  (rs.reserved_at > now() AND (rs.status = 'pending' OR (rs.status = 'confirmed' AND rs.reserved_at > now() + interval '${cancelCutoffMinutes} minutes'))) AS can_cancel,
+  (rs.status IN ('pending', 'confirmed') AND rs.reserved_at > now()) AS can_edit, rs.duration_min,
   to_char((rs.reserved_at AT TIME ZONE '${timeZone}') - interval '${DAY_SHIFT} hours', 'YYYY-MM-DD') AS service_date,
   (SELECT COALESCE(json_agg(json_build_object('id', tb.id, 'code', tb.code, 'seats', tb.seats) ORDER BY tb.code), '[]'::json)
      FROM reservation_tables rt JOIN restaurant_tables tb ON tb.id = rt.table_id WHERE rt.reservation_id = rs.id) AS tables`;
@@ -50,6 +52,7 @@ export const toReservation = r => ({
   status: r.status,
   adminNote: r.admin_note,
   canCancel: r.can_cancel,
+  canEdit: r.can_edit,
   durationMin: r.duration_min,
   serviceDate: r.service_date,
   tables: r.tables || [],
@@ -206,16 +209,24 @@ router.put('/me/reservations/:id/tables', requireAuth, validate(idParam, 'params
   res.json({ message: t(req.lang, 'msg.tablesChanged'), reservation: toReservation(row) });
 }));
 
-// POST /api/me/reservations/:id/cancel
+// POST /api/me/reservations/:id/cancel — before it is confirmed, or until 2.5 h before the time; the guest gets an email
 router.post('/me/reservations/:id/cancel', requireAuth, validate(idParam, 'params'), asyncHandler(async (req, res) => {
   const { rows } = await query(
     `UPDATE reservations rs SET status = 'cancelled', updated_at = now()
-      WHERE rs.id = $1 AND rs.user_id = $2
-        AND rs.status IN ('pending', 'confirmed') AND rs.reserved_at > now()
+      WHERE rs.id = $1 AND rs.user_id = $2 AND rs.reserved_at > now()
+        AND (rs.status = 'pending' OR (rs.status = 'confirmed' AND rs.reserved_at > now() + make_interval(mins => $3)))
       RETURNING ${RESERVATION_SELECT}`,
-    [req.valid.params.id, req.user.id]
+    [req.valid.params.id, req.user.id, cancelCutoffMinutes]
   );
-  if (!rows[0]) throw new HttpError(404, 'NOT_CANCELLABLE');
+  if (!rows[0]) {
+    const { rows: [rs] } = await query(
+      "SELECT status FROM reservations WHERE id = $1 AND user_id = $2 AND status = 'confirmed' AND reserved_at > now()",
+      [req.valid.params.id, req.user.id]);
+    throw rs ? new HttpError(409, 'RES_CANCEL_LATE', { vars: { hours: cancelCutoffMinutes / 60 } }) : new HttpError(404, 'NOT_CANCELLABLE');
+  }
+  query('SELECT full_name, email, locale FROM users WHERE id = $1', [req.user.id])
+    .then(({ rows: [u] }) => sendReservationCancelledEmail(u, rows[0], 'user'))
+    .catch(err => console.error('[email] reservation cancelled', err.message));
   res.json({ message: t(req.lang, 'msg.reservationCancelled'), reservation: toReservation(rows[0]) });
 }));
 

@@ -1,7 +1,8 @@
 // "Your table is in 2 hours" emails. Safe to call as often as you like: each reservation is claimed once.
 import { config } from '../config.js';
 import { query } from '../db.js';
-import { sendReservationReminderEmail } from './email.js';
+import { sendReservationReminderEmail, sendReservationStatusEmail, sendOrderStatusEmail } from './email.js';
+import { toOrder, getOrder } from '../routes/orders.js';
 
 /** Sends every due reminder; returns how many were sent. */
 export async function sendDueReminders() {
@@ -32,9 +33,60 @@ export async function sendDueReminders() {
   return sent;
 }
 
+/**
+ * Pending reservations and orders that nobody answered within `autoConfirmMinutes` are confirmed by the system
+ * and the guest gets the usual "confirmed" email. Returns how many of each were confirmed.
+ */
+export async function autoConfirmPending() {
+  const mins = config.autoConfirmMinutes;
+  const done = { reservations: 0, orders: 0 };
+  if (!mins) return done;
+
+  const { rows: reservations } = await query(
+    `UPDATE reservations rs SET status = 'confirmed', updated_at = now()
+      WHERE rs.status = 'pending' AND rs.reserved_at > now() AND rs.created_at <= now() - make_interval(mins => $1)
+      RETURNING rs.id, rs.user_id, rs.reserved_at, rs.guests, rs.status, rs.admin_note`,
+    [mins]
+  );
+  for (const r of reservations) {
+    try {
+      const [{ rows: [u] }, { rows: tables }] = await Promise.all([
+        query('SELECT full_name, email, locale FROM users WHERE id = $1', [r.user_id]),
+        query(`SELECT tb.code, tb.seats FROM reservation_tables rt JOIN restaurant_tables tb ON tb.id = rt.table_id
+                WHERE rt.reservation_id = $1 ORDER BY tb.code`, [r.id])
+      ]);
+      await sendReservationStatusEmail(u, { ...r, tables });
+      done.reservations++;
+    } catch (err) { console.error('[auto-confirm] reservation email failed', r.id, err.message); }
+  }
+
+  const { rows: orders } = await query(
+    `UPDATE orders o SET status = 'confirmed', updated_at = now()
+      WHERE o.status = 'pending' AND o.created_at <= now() - make_interval(mins => $1)
+      RETURNING o.id, o.user_id, o.locale`,
+    [mins]
+  );
+  for (const o of orders) {
+    try {
+      const { rows: [u] } = await query('SELECT full_name, email FROM users WHERE id = $1', [o.user_id]);
+      await sendOrderStatusEmail({ ...u, locale: o.locale }, toOrder(await getOrder(o.id)));
+      done.orders++;
+    } catch (err) { console.error('[auto-confirm] order email failed', o.id, err.message); }
+  }
+  return done;
+}
+
+/** Everything the scheduler does: reminders + auto-confirmation. */
+export async function runScheduled() {
+  const [reminders, confirmed] = await Promise.all([sendDueReminders(), autoConfirmPending()]);
+  return { reminders, ...confirmed };
+}
+
 export function startReminderLoop() {
   if (!config.remindersEnabled) return;
-  const tick = () => sendDueReminders().then(n => n && console.log(`[reminders] sent ${n}`)).catch(e => console.error('[reminders]', e.message));
+  const tick = () => runScheduled()
+    .then(r => (r.reminders || r.reservations || r.orders) && console.log('[scheduler]', JSON.stringify(r)))
+    .catch(e => console.error('[scheduler]', e.message));
   setTimeout(tick, 15_000).unref();
   setInterval(tick, 60_000).unref();
 }

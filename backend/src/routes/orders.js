@@ -6,12 +6,12 @@ import { query, transaction } from '../db.js';
 import { asyncHandler, HttpError } from '../middleware/errors.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth, requireVerified } from '../middleware/auth.js';
-import { sendOrderReceivedEmail, sendNewOrderNotice } from '../services/email.js';
+import { sendOrderReceivedEmail, sendNewOrderNotice, sendOrderStatusEmail } from '../services/email.js';
 import { cardInput, saveCard } from './cards.js';
 import { hoursFor, dayMinutes, DAY_SHIFT } from '../services/hours.js';
 
 const router = Router();
-const { deliveryFee, minTotal, maxActivePerUser, cancelMinutes, cardPayments } = config.orders;
+const { deliveryFee, minTotal, maxActivePerUser, cancelMinutes, cancelCutoffMinutes, cardPayments } = config.orders;
 const { timeZone } = config.reservations;
 const PHONE = /^\+?[0-9\s\-()]{7,20}$/;
 const money = n => Math.round(n * 100) / 100;
@@ -56,7 +56,8 @@ export const ORDER_SELECT = `
   o.paid_at, o.payment_test, o.card_brand, o.card_last4, o.scheduled_for,
   to_char(o.scheduled_for AT TIME ZONE '${config.reservations.timeZone}', 'HH24:MI') AS scheduled_local,
   ((o.scheduled_for AT TIME ZONE '${config.reservations.timeZone}')::date > (o.created_at AT TIME ZONE '${config.reservations.timeZone}')::date) AS scheduled_next_day,
-  (o.status = 'pending' AND o.created_at > now() - interval '${config.orders.cancelMinutes} minutes') AS can_cancel,
+  -- cancel: until the restaurant accepts it (or the 20-minute auto-confirm); a confirmed scheduled order until 2.5 h before its time
+  (o.status = 'pending' OR (o.status = 'confirmed' AND o.scheduled_for IS NOT NULL AND o.scheduled_for > now() + interval '${config.orders.cancelCutoffMinutes} minutes')) AS can_cancel,
   GREATEST(0, EXTRACT(EPOCH FROM (o.created_at + interval '${config.orders.cancelMinutes} minutes' - now())))::int AS cancel_seconds,
   COALESCE((SELECT json_agg(json_build_object(
               'dishId', i.dish_id, 'variant', i.variant_code, 'name', i.name, 'variantLabel', i.variant_label,
@@ -162,6 +163,21 @@ router.post('/orders', requireVerified, validate(orderSchema), asyncHandler(asyn
   }
   const total = money(subtotal + fee);
 
+  // A guest who sits at a table holds it for 2 hours: refuse a table that someone else reserved in that time
+  if (o.fulfillment === 'dinein') {
+    const { rows: [clash] } = await query(
+      `SELECT to_char(rs.reserved_at AT TIME ZONE $2, 'HH24:MI') AS at
+         FROM reservations rs
+         JOIN reservation_tables rt ON rt.reservation_id = rs.id
+         JOIN restaurant_tables tb ON tb.id = rt.table_id
+        WHERE upper(tb.code) = upper($1) AND rs.status IN ('pending', 'confirmed') AND rs.user_id <> $3
+          AND rs.reserved_at < now() + interval '120 minutes'
+          AND rs.reserved_at + make_interval(mins => rs.duration_min::int) > now()
+        ORDER BY rs.reserved_at LIMIT 1`,
+      [o.tableNo, timeZone, req.user.id]);
+    if (clash) throw new HttpError(409, 'TABLE_RESERVED', { vars: { table: o.tableNo.toUpperCase(), time: clash.at } });
+  }
+
   // Chosen time on the service day (restaurant time): inside opening hours and at least 30 minutes from now.
   // A time such as 00:30 means after midnight, i.e. still part of the same service day.
   let scheduledFor = null;
@@ -236,17 +252,20 @@ router.get('/me/orders', requireAuth, asyncHandler(async (req, res) => {
   res.json({ orders: rows.map(toOrder) });
 }));
 
-// POST /api/me/orders/:id/cancel — only while the restaurant hasn't accepted it yet
+// POST /api/me/orders/:id/cancel — before the restaurant accepts it, or (scheduled orders) until 2.5 h before; the guest gets an email
 router.post('/me/orders/:id/cancel', requireAuth, validate(idParam, 'params'), asyncHandler(async (req, res) => {
   const { rows } = await query(
     `UPDATE orders o SET status = 'cancelled', updated_at = now()
-      WHERE o.id = $1 AND o.user_id = $2 AND o.status = 'pending'
-        AND o.created_at > now() - make_interval(mins => $3)
-      RETURNING o.id`,
-    [req.valid.params.id, req.user.id, cancelMinutes]
+      WHERE o.id = $1 AND o.user_id = $2
+        AND (o.status = 'pending' OR (o.status = 'confirmed' AND o.scheduled_for IS NOT NULL AND o.scheduled_for > now() + make_interval(mins => $3)))
+      RETURNING o.id, o.locale`,
+    [req.valid.params.id, req.user.id, cancelCutoffMinutes]
   );
-  if (!rows[0]) throw new HttpError(409, 'ORDER_NOT_CANCELLABLE', { vars: { min: cancelMinutes } });
-  res.json({ message: t(req.lang, 'msg.orderCancelled'), order: toOrder(await getOrder(rows[0].id)) });
+  if (!rows[0]) throw new HttpError(409, 'ORDER_NOT_CANCELLABLE', { vars: { hours: cancelCutoffMinutes / 60 } });
+  const order = toOrder(await getOrder(rows[0].id));
+  sendOrderStatusEmail({ full_name: req.user.full_name, email: req.user.email, locale: rows[0].locale }, order)
+    .catch(err => console.error('[email] order cancelled', err.message));
+  res.json({ message: t(req.lang, 'msg.orderCancelled'), order });
 }));
 
 export default router;

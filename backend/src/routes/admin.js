@@ -7,7 +7,7 @@ import { validate } from '../middleware/validate.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { t } from '../i18n.js';
 import { config } from '../config.js';
-import { sendReservationStatusEmail, sendOrderStatusEmail, sendReservationDeleteCodeEmail } from '../services/email.js';
+import { sendReservationStatusEmail, sendOrderStatusEmail, sendReservationDeleteCodeEmail, sendReservationCancelledEmail } from '../services/email.js';
 import { RESERVATION_SELECT, toReservation } from './reservations.js';
 import { ORDER_SELECT, toOrder, getOrder } from './orders.js';
 
@@ -86,6 +86,8 @@ router.post('/admin/reservations/:id/delete', validate(idParam, 'params'), async
     await consumeCode({ query }, rs.user_id, resPurpose(rs.id), parsed.data.code);
   }
   await query('DELETE FROM reservations WHERE id = $1', [rs.id]);
+  sendReservationCancelledEmail({ full_name: rs.full_name, email: rs.email, locale: rs.locale }, rs, 'admin')
+    .catch(err => console.error('[email] reservation deleted', err.message));
   res.json({ message: t(req.lang, 'msg.resDeleted') });
 }));
 

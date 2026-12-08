@@ -95,7 +95,7 @@
         return;
       }
       resData = new Map(reservations.map(r => [String(r.id), r]));
-      resList.innerHTML = reservations.map(r => {
+      resList.innerHTML = `<p class="muted cancel-rule">${escapeHTML(t('account.cancelRule'))}</p>` + reservations.map(r => {
         const d = day(r.date);
         return `
           <article class="res-item">
@@ -105,7 +105,7 @@
               <p>${r.tables?.length ? `<span class="res-tables">${escapeHTML(t('map.yourTables', { tables: r.tables.map(x => `${x.code} (${x.seats})`).join(', ') }))}</span> · ` : ''}${escapeHTML(r.phone)}${r.note ? ` · ${escapeHTML(r.note)}` : ''}</p>
               ${r.adminNote ? `<p><strong>${escapeHTML(t('account.afaNote'))}</strong> ${escapeHTML(r.adminNote)}</p>` : ''}
             </div>
-            <div class="res-actions">${r.tables?.length ? `<button type="button" class="btn btn-ghost btn-sm" data-map="${r.id}">${escapeHTML(t(r.canCancel ? 'map.viewChange' : 'map.view'))}</button>` : ''}${r.canCancel ? `<button type="button" class="btn btn-danger btn-sm" data-cancel="${r.id}">${escapeHTML(t('account.cancel'))}</button>` : ''}</div>
+            <div class="res-actions">${r.tables?.length ? `<button type="button" class="btn btn-ghost btn-sm" data-map="${r.id}">${escapeHTML(t(r.canEdit ? 'map.viewChange' : 'map.view'))}</button>` : ''}${r.canCancel ? `<button type="button" class="btn btn-danger btn-sm" data-cancel="${r.id}">${escapeHTML(t('account.cancel'))}</button>` : r.canEdit ? `<span class="muted cancel-late">${escapeHTML(t('account.cancelLate'))}</span>` : ''}</div>
             <div class="res-map" id="resMap${r.id}" hidden></div>
           </article>`;
       }).join('');
@@ -120,7 +120,7 @@
   function paintPanel(id) {
     const p = panels.get(id), host = $(`#resMap${id}`), FM = window.FloorMap, r = p.r;
     const taken = FM.takenAt(p.data.busy, minutesOf(r.time), r.durationMin || 120);
-    const editable = r.canCancel, same = FM.seatsOf(p.selected) === FM.seatsOf(r.tables) && p.selected.length === r.tables.length && p.selected.every(x => r.tables.some(y => y.id === x.id));
+    const editable = r.canEdit, same = FM.seatsOf(p.selected) === FM.seatsOf(r.tables) && p.selected.length === r.tables.length && p.selected.every(x => r.tables.some(y => y.id === x.id));
     const ok = FM.valid(p.selected, r.guests, taken);
     host.innerHTML = `
       <div class="floor">${FM.render(p.data.tables, { taken, selected: p.selected, guests: r.guests })}</div>
@@ -168,7 +168,7 @@
     const tbl = e.target.closest('.tbl');
     if (tbl) {
       const host = tbl.closest('.res-map'), id = host.id.replace('resMap', ''), p = panels.get(id), FM = window.FloorMap;
-      if (!p || !p.r.canCancel) return;
+      if (!p || !p.r.canEdit) return;
       const taken = FM.takenAt(p.data.busy, minutesOf(p.r.time), p.r.durationMin || 120);
       const t0 = p.data.tables.find(x => String(x.id) === tbl.dataset.id);
       if (tbl.classList.contains('small')) { toast(t('map.tooSmall', { seats: t0.seats, guests: p.r.guests })); return; }
@@ -241,7 +241,7 @@
           ${o.address ? `<p class="oc-note">${escapeHTML(o.address)}</p>` : ''}
           ${o.adminNote ? `<p class="oc-note"><strong>${escapeHTML(t('account.afaNote'))}</strong> ${escapeHTML(o.adminNote)}</p>` : ''}
           <footer>
-            ${o.canCancel ? `<button type="button" class="btn btn-danger btn-sm" data-cancel-order="${o.id}" data-deadline="${deadline}">${escapeHTML(t('account.cancelIn', { time: mmss(o.cancelSeconds) }))}</button>` : ''}
+            ${o.canCancel ? `<button type="button" class="btn btn-danger btn-sm" data-cancel-order="${o.id}">${escapeHTML(t('account.cancel'))}</button>` : ''}
             <button type="button" class="btn btn-ghost btn-sm" data-repeat="${o.id}">${escapeHTML(t('account.repeat'))}</button>
           </footer>
         </article>`;

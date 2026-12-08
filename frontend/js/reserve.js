@@ -154,7 +154,12 @@
     floor.classList.remove('loading');
     renderSlots(); refreshMap();
   }
-  setInterval(() => { if (!document.hidden && !state.submitting) loadAvailability(true); }, 30_000);
+  // Live map: refresh every 6 s, and at once when the tab is shown again, so a table that was freed (cancelled or
+  // deleted reservation) turns free without reloading the page
+  const live = () => { if (!document.hidden && !state.submitting) loadAvailability(true); };
+  setInterval(live, 6000);
+  document.addEventListener('visibilitychange', live);
+  window.addEventListener('focus', live);
 
   // Guests: type any number 1–20 or use − / +
   const clampGuests = () => { form.guests.value = guests(); };

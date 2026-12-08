@@ -8,6 +8,8 @@ import { hoursFor, dayMinutes, DAY_SHIFT } from '../services/hours.js';
 import { asyncHandler, HttpError } from '../middleware/errors.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth, requireVerified } from '../middleware/auth.js';
+import { availabilityLimiter } from '../middleware/rateLimit.js';
+import { sendReservationReceivedEmail } from '../services/email.js';
 
 const router = Router();
 const { timeZone, maxDaysAhead, maxActivePerUser } = config.reservations;
@@ -64,7 +66,7 @@ const ownedId = async (id, userId) => {
 
 // GET /api/reservations/availability?date=YYYY-MM-DD — the floor plan and who holds which table when.
 // Public and anonymous: only table ids and time ranges are returned, never who booked.
-router.get('/reservations/availability', validate(availabilitySchema, 'query'), asyncHandler(async (req, res) => {
+router.get('/reservations/availability', availabilityLimiter, validate(availabilitySchema, 'query'), asyncHandler(async (req, res) => {
   const { date, exclude } = req.valid.query;
   const hrs = hoursFor(date);
   const { rows: [restaurant] } = await query('SELECT id FROM restaurants ORDER BY id LIMIT 1');
@@ -151,6 +153,10 @@ router.post('/reservations', requireVerified, validate(reservationSchema), async
     return r;
   });
   const { rows: [row] } = await query(`SELECT ${RESERVATION_SELECT} FROM reservations rs WHERE rs.id = $1`, [created.id]);
+  // Confirmation of the request by email (a failed email must not undo the reservation)
+  query('SELECT full_name, email, locale FROM users WHERE id = $1', [req.user.id])
+    .then(({ rows: [u] }) => sendReservationReceivedEmail(u, row))
+    .catch(err => console.error('[email] reservation received', err.message));
   res.status(201).json({
     message: t(req.lang, 'msg.reservationSent'),
     reservation: toReservation(row)

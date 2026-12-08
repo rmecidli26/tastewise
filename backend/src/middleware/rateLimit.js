@@ -21,5 +21,15 @@ export const apiLimiter = rateLimit({
   limit: 600,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
+  skip: req => req.path === '/reservations/availability', // polled every few seconds, has its own limiter
+  handler
+});
+
+/** Live table map: polled every ~6 s per open page, so allow 120 per minute per IP (shared university networks). */
+export const availabilityLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
   handler
 });

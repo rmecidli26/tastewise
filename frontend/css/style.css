@@ -1319,3 +1319,6 @@ button.stat-box:hover { border-color: var(--burgundy); }
   .filter-panel::-webkit-scrollbar-thumb { background: var(--rose-deep); border-radius: 6px; }
 }
 
+.floor-legend .live { margin-left: auto; color: var(--green); }
+.floor-legend .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; animation: livepulse 1.6s ease-in-out infinite; }
+@keyframes livepulse { 50% { opacity: .25; transform: scale(.7); } }

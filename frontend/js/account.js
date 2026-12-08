@@ -143,6 +143,15 @@
       paintPanel(id);
     } catch (err) { host.innerHTML = `<div class="empty-box">${escapeHTML(err.message)}</div>`; }
   }
+  // Open maps follow changes live too (every 6 s)
+  setInterval(async () => {
+    if (document.hidden) return;
+    for (const [id, p] of panels) {
+      const host = $(`#resMap${id}`);
+      if (!host || host.hidden) continue;
+      try { p.data = await api.availability(p.r.serviceDate, p.r.id); paintPanel(id); } catch { /* try again next time */ }
+    }
+  }, 6000);
   resList.addEventListener('click', async e => {
     const mapBtn = e.target.closest('[data-map]');
     if (mapBtn) return openPanel(mapBtn.dataset.map);

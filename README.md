@@ -166,6 +166,13 @@ Xəta formatı: `{ "error": { "code": "INVALID_CODE", "message": "...", "details
 - Rezervasiya **təsdiqlənibsə**, vaxtdan ~2 saat əvvəl emailə xatırlatma gedir (restoran, vaxt, masa, qonaq sayı; istifadəçinin dilində). Server hər dəqiqə yoxlayır (`REMINDERS=off` ilə söndürülür).
 - Render pulsuz planda server yatır, ona görə `https://SAYT/api/cron/reminders?key=CRON_SECRET` ünvanını xarici xidmətlə (məs. cron-job.org) hər 5 dəqiqədən bir çağırın.
 
+## İş saatları, admin e-poçtu, rezervasiyanın silinməsi
+- İş saatları `backend/src/config.js` → `hours` (standart 10:00–23:00). Ayrıca tarix üçün dəyişmək: `HOURS_OVERRIDES="2026-12-08=01:00"` (standart olaraq 8 dekabr 01:00-dək işləyir). Sifariş üçün son vaxt bağlanmadan 30 dəq, rezervasiya üçün 60 dəq əvvəldir. Gecə yarısından sonrakı saatlar (00:00, 00:30) həmin iş gününə aiddir.
+- Rezervasiya səhifəsi hər saat üçün göstərir: boş, dolu və ya «restoran bağlanır» (boz zolaqlı).
+- `ADMIN_EMAILS` (standart `weareready.100@gmail.com`): bu emailli hesab təsdiqləndikdə / daxil olduqda / `npm run seed` zamanı avtomatik admin olur.
+- Admin rezervasiyanı silmək istəyəndə kod **rezervasiya sahibinin emailinə** gedir; admin sahibdən kodu alıb daxil edir (`POST /api/admin/reservations/:id/delete-code` və `/delete`). Öz rezervasiyasını silən admin üçün kod tələb olunmur.
+- İstifadəçi «Rezervasiyalarım»da xəritədə masasını görür və `PUT /api/me/reservations/:id/tables` ilə dəyişə bilər.
+
 ## Onlayn sifariş
 
 Səbət brauzerdə saxlanılır. Sifariş üçün hesaba daxil olmaq lazımdır. Ödəniş təhvil zamanı edilir (nağd və ya kart), restorandan götürmə və ya çatdırılma seçilir. Bütün qiymətləri server bazadan özü hesablayır.

@@ -80,7 +80,10 @@ const api = {
   removeFavorite: dishId => request(`/me/favorites/${dishId}`, { method: 'DELETE' }),
 
   // reservations
-  availability: date => request('/reservations/availability', { query: { date } }),
+  availability: (date, exclude) => request('/reservations/availability', { query: { date, ...(exclude ? { exclude } : {}) } }),
+  changeTables: (id, tableIds) => request(`/me/reservations/${id}/tables`, { method: 'PUT', body: { tableIds } }),
+  adminDeleteCode: id => request(`/admin/reservations/${id}/delete-code`, { method: 'POST' }),
+  adminDeleteReservation: (id, code) => request(`/admin/reservations/${id}/delete`, { method: 'POST', body: { code } }),
   reserve: body => request('/reservations', { method: 'POST', body }),
   myReservations: () => request('/me/reservations'),
   cancelReservation: id => request(`/me/reservations/${id}/cancel`, { method: 'POST' }),

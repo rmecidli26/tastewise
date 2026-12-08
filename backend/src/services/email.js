@@ -114,7 +114,25 @@ export async function sendReservationStatusEmail(user, reservation) {
   });
 }
 
-/** Sent 1.5 hours before a confirmed reservation: restaurant, time and table(s). */
+/** Asks the guest to approve an admin deleting their reservation by sharing this code. */
+export async function sendReservationDeleteCodeEmail(user, reservation, code) {
+  const lang = user.locale || 'az';
+  const when = new Intl.DateTimeFormat(LOCALES[lang], { dateStyle: 'full', timeStyle: 'short', timeZone: config.reservations.timeZone }).format(new Date(reservation.reserved_at));
+  const vars = { code, when, guests: reservation.guests, name: user.full_name, minutes: config.code.ttlMinutes };
+  const tr = key => t(lang, `mail.resdel.${key}`, vars);
+  await sendMail({
+    to: user.email,
+    subject: tr('subject'),
+    text: `${t(lang, 'mail.hi', vars)}\n\n${tr('line')}\n\n${code}\n\n${tr('foot')}`,
+    html: layout(lang, tr('title'), `
+      <p style="margin:0 0 6px">${escapeHtml(t(lang, 'mail.hi', vars))}</p>
+      <p style="margin:0">${escapeHtml(tr('line'))}</p>
+      ${codeBox(code)}
+      <p style="margin:0;color:#6e5559;font-size:14px">${escapeHtml(tr('foot'))}</p>`)
+  });
+}
+
+/** Sent about 2 hours before a confirmed reservation: restaurant, time and table(s). */
 export async function sendReservationReminderEmail(user, reservation) {
   const lang = user.locale || 'az';
   const tz = config.reservations.timeZone;

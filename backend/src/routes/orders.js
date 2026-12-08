@@ -8,11 +8,11 @@ import { validate } from '../middleware/validate.js';
 import { requireAuth, requireVerified } from '../middleware/auth.js';
 import { sendOrderReceivedEmail, sendNewOrderNotice } from '../services/email.js';
 import { cardInput, saveCard } from './cards.js';
+import { hoursFor, dayMinutes, DAY_SHIFT } from '../services/hours.js';
 
 const router = Router();
 const { deliveryFee, minTotal, maxActivePerUser, cancelMinutes, cardPayments } = config.orders;
-const { timeZone, firstSlot } = config.reservations;
-const LAST_ORDER = '22:30'; // kitchen closes at 23:00
+const { timeZone } = config.reservations;
 const PHONE = /^\+?[0-9\s\-()]{7,20}$/;
 const money = n => Math.round(n * 100) / 100;
 
@@ -45,9 +45,6 @@ const orderSchema = z.object({
   }
   if (o.payment === 'online' && !o.cardId && !o.card) {
     ctx.addIssue({ code: 'custom', path: ['card'], message: 'v.card.required' });
-  }
-  if (o.fulfillment !== 'dinein' && o.time !== 'asap' && (o.time < firstSlot || o.time > LAST_ORDER)) {
-    ctx.addIssue({ code: 'custom', path: ['time'], message: 'v.orderTime' });
   }
 });
 const idParam = z.object({ id: z.coerce.number({ invalid_type_error: 'v.id' }).int('v.id').positive('v.id') });
@@ -98,9 +95,16 @@ export const getOrder = async id =>
                   FROM orders o JOIN users u ON u.id = o.user_id WHERE o.id = $1`, [id])).rows[0];
 
 // GET /api/orders/config — fee and minimum shown on the order page
-router.get('/orders/config', (req, res) => {
-  res.json({ deliveryFee, minTotal, cancelMinutes, cardPayments, firstTime: firstSlot, lastTime: LAST_ORDER, timeZone });
-});
+router.get('/orders/config', asyncHandler(async (req, res) => {
+  // "Today" is the service day: after-midnight hours still belong to the day that opened
+  const { rows: [d] } = await query(
+    `SELECT to_char(((now() AT TIME ZONE $1) - make_interval(hours => $2))::date, 'YYYY-MM-DD') AS today,
+            to_char(((now() AT TIME ZONE $1) - make_interval(hours => $2))::date + 1, 'YYYY-MM-DD') AS tomorrow`,
+    [timeZone, DAY_SHIFT]);
+  const day = iso => { const h = hoursFor(iso); return { date: iso, open: h.open, close: h.close, lastOrder: h.lastOrder, openLabel: h.openLabel, closeLabel: h.closeLabel, lastOrderLabel: h.lastOrderLabel }; };
+  const days = { today: day(d.today), tomorrow: day(d.tomorrow) };
+  res.json({ deliveryFee, minTotal, cancelMinutes, cardPayments, firstTime: days.today.openLabel, lastTime: days.today.lastOrderLabel, days, dayShift: DAY_SHIFT, timeZone });
+}));
 
 // POST /api/orders — prices always come from the database, never from the browser
 router.post('/orders', requireVerified, validate(orderSchema), asyncHandler(async (req, res) => {
@@ -158,13 +162,21 @@ router.post('/orders', requireVerified, validate(orderSchema), asyncHandler(asyn
   }
   const total = money(subtotal + fee);
 
-  // Chosen time today (restaurant time); must be at least 30 minutes from now
+  // Chosen time on the service day (restaurant time): inside opening hours and at least 30 minutes from now.
+  // A time such as 00:30 means after midnight, i.e. still part of the same service day.
   let scheduledFor = null;
   if (o.fulfillment !== 'dinein' && o.time !== 'asap') {
+    const { rows: [sd] } = await query(
+      `SELECT to_char(((now() AT TIME ZONE $1) - make_interval(hours => $2))::date + $3::int, 'YYYY-MM-DD') AS d`,
+      [timeZone, DAY_SHIFT, o.day === 'tomorrow' ? 1 : 0]);
+    const hrs = hoursFor(sd.d), mins = dayMinutes(o.time);
+    if (mins < hrs.open || mins > hrs.lastOrder) {
+      throw new HttpError(400, 'ORDER_TIME_CLOSED', { vars: { from: hrs.openLabel, to: hrs.lastOrderLabel, close: hrs.closeLabel } });
+    }
     const { rows: [tm] } = await query(
-      `SELECT ((now() AT TIME ZONE $2)::date + $3::int + $1::time) AT TIME ZONE $2 AS at,
-              ((now() AT TIME ZONE $2)::date + $3::int + $1::time) AT TIME ZONE $2 >= now() + interval '30 minutes' AS ok`,
-      [o.time, timeZone, o.day === 'tomorrow' ? 1 : 0]
+      `SELECT ((($1::date + $3::int) + $2::time) AT TIME ZONE $4) AS at,
+              ((($1::date + $3::int) + $2::time) AT TIME ZONE $4) >= now() + interval '30 minutes' AS ok`,
+      [sd.d, o.time, mins >= 1440 ? 1 : 0, timeZone]
     );
     if (!tm.ok) throw new HttpError(400, 'ORDER_TIME_PAST');
     scheduledFor = tm.at;

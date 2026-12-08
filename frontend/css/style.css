@@ -1303,3 +1303,11 @@ button.stat-box:hover { border-color: var(--burgundy); }
 .link-btn { background: none; border: 0; color: var(--burgundy); text-decoration: underline; font: inherit; cursor: pointer; margin-left: .4rem; }
 .res-tables { color: var(--burgundy); font-weight: 600; }
 @media (max-width: 640px) { .floor { overflow-x: auto; } .floor svg { min-width: 620px; } }
+.floor .tbl.small { cursor: not-allowed; opacity: .45; }
+.floor .tbl.small .tbl-body { stroke-dasharray: 6 5; }
+.slot.late { background: repeating-linear-gradient(135deg, #f1ecea, #f1ecea 6px, #e7e1df 6px, #e7e1df 12px); }
+
+.res-actions { display: flex; flex-wrap: wrap; gap: .4rem; align-items: flex-start; }
+.res-map { grid-column: 1 / -1; margin-top: .3rem; }
+.res-map-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .5rem; }
+.hint strong { color: var(--burgundy); }

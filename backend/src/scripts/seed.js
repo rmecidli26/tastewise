@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, transaction } from '../db.js';
+import { config } from '../config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SEED_FILE = path.resolve(__dirname, '../../seeds/menu.json');
@@ -102,6 +103,14 @@ async function main() {
       'UPDATE dishes SET is_available = false WHERE restaurant_id = $1 AND NOT (slug = ANY($2::text[]))',
       [restaurant.id, seededSlugs]
     );
+
+    // Accounts listed in ADMIN_EMAILS (already registered and verified) become admins
+    if (config.adminEmails.length) {
+      const { rowCount } = await db.query(
+        "UPDATE users SET role = 'admin' WHERE lower(email) = ANY($1::text[]) AND email_verified_at IS NOT NULL AND role <> 'admin'",
+        [config.adminEmails]);
+      if (rowCount) console.log(`Promoted ${rowCount} admin account(s).`);
+    }
 
     // Floor plan: upsert by table code (existing reservations keep their tables)
     try {

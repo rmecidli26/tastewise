@@ -69,6 +69,15 @@ async function sendCode(user, purpose, lang) {
   return { sent: true, ...(config.exposeDevCodes && { devCode: code }) };
 }
 
+/** Emails listed in ADMIN_EMAILS become admins as soon as they are verified. */
+async function promoteIfAdmin(user) {
+  if (user.role !== 'admin' && user.email_verified_at && config.adminEmails.includes(String(user.email).toLowerCase())) {
+    await query("UPDATE users SET role = 'admin', updated_at = now() WHERE id = $1", [user.id]);
+    user.role = 'admin';
+  }
+  return user;
+}
+
 // ---------- Routes ----------
 
 // POST /api/auth/register
@@ -121,6 +130,7 @@ router.post('/verify-email', authLimiter, validate(verifySchema), asyncHandler(a
     [user.id]
   )).rows[0];
 
+  await promoteIfAdmin(verified);
   startSession(res, verified);
   res.json({ message: t(req.lang, 'msg.verified'), user: publicUser(verified) });
 }));
@@ -158,6 +168,7 @@ router.post('/login', authLimiter, validate(loginSchema), asyncHandler(async (re
   }
 
   await query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
+  await promoteIfAdmin(user);
   startSession(res, user, { remember });
   res.json({ user: publicUser(user) });
 }));

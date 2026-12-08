@@ -94,6 +94,7 @@
         resList.innerHTML = `<div class="empty-box"><strong>${escapeHTML(t('account.resEmptyTitle'))}</strong>${escapeHTML(t('account.resEmptyText'))}<br /><a class="btn btn-primary" href="reserve.html">${escapeHTML(t('account.reserve'))}</a></div>`;
         return;
       }
+      resData = new Map(reservations.map(r => [String(r.id), r]));
       resList.innerHTML = reservations.map(r => {
         const d = day(r.date);
         return `
@@ -104,14 +105,71 @@
               <p>${r.tables?.length ? `<span class="res-tables">${escapeHTML(t('map.yourTables', { tables: r.tables.map(x => `${x.code} (${x.seats})`).join(', ') }))}</span> · ` : ''}${escapeHTML(r.phone)}${r.note ? ` · ${escapeHTML(r.note)}` : ''}</p>
               ${r.adminNote ? `<p><strong>${escapeHTML(t('account.afaNote'))}</strong> ${escapeHTML(r.adminNote)}</p>` : ''}
             </div>
-            <div>${r.canCancel ? `<button type="button" class="btn btn-danger btn-sm" data-cancel="${r.id}">${escapeHTML(t('account.cancel'))}</button>` : ''}</div>
+            <div class="res-actions">${r.tables?.length ? `<button type="button" class="btn btn-ghost btn-sm" data-map="${r.id}">${escapeHTML(t(r.canCancel ? 'map.viewChange' : 'map.view'))}</button>` : ''}${r.canCancel ? `<button type="button" class="btn btn-danger btn-sm" data-cancel="${r.id}">${escapeHTML(t('account.cancel'))}</button>` : ''}</div>
+            <div class="res-map" id="resMap${r.id}" hidden></div>
           </article>`;
       }).join('');
     } catch (err) {
       resList.innerHTML = `<div class="empty-box">${escapeHTML(err.message)}</div>`;
     }
   }
+  /* ---------- My reservations: see the table on the restaurant map and change it ---------- */
+  let resData = new Map();
+  const panels = new Map(); // reservation id → { r, data, selected }
+  const minutesOf = hm => { const v = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3)); return v < 300 ? v + 1440 : v; };
+  function paintPanel(id) {
+    const p = panels.get(id), host = $(`#resMap${id}`), FM = window.FloorMap, r = p.r;
+    const taken = FM.takenAt(p.data.busy, minutesOf(r.time), r.durationMin || 120);
+    const editable = r.canCancel, same = FM.seatsOf(p.selected) === FM.seatsOf(r.tables) && p.selected.length === r.tables.length && p.selected.every(x => r.tables.some(y => y.id === x.id));
+    const ok = FM.valid(p.selected, r.guests, taken);
+    host.innerHTML = `
+      <div class="floor">${FM.render(p.data.tables, { taken, selected: p.selected, guests: r.guests })}</div>
+      <div class="floor-legend">
+        <span><i class="lg lg-free"></i><b>${escapeHTML(t('map.free'))}</b></span>
+        <span><i class="lg lg-sel"></i><b>${escapeHTML(t('map.selected'))}</b></span>
+        <span><i class="lg lg-busy"></i><b>${escapeHTML(t('map.busy'))}</b></span>
+      </div>
+      <p class="floor-summary">${escapeHTML(t('map.yourTables', { tables: p.selected.map(x => `${x.code} (${x.seats})`).join(', ') || '—' }))} · <span class="${ok ? 'ok' : 'warn'}">${escapeHTML(t('map.seatsOf', { seats: FM.seatsOf(p.selected), guests: r.guests }))}</span></p>
+      ${editable ? `<p class="muted">${escapeHTML(t('map.changeHint'))}</p><div class="res-map-actions"><button type="button" class="btn btn-primary btn-sm" data-savemap="${id}" ${ok && !same ? '' : 'disabled'}>${escapeHTML(t('map.save'))}</button><button type="button" class="btn btn-ghost btn-sm" data-closemap="${id}">${escapeHTML(t('map.close'))}</button></div>` : `<div class="res-map-actions"><button type="button" class="btn btn-ghost btn-sm" data-closemap="${id}">${escapeHTML(t('map.close'))}</button></div>`}`;
+  }
+  async function openPanel(id) {
+    const host = $(`#resMap${id}`), r = resData.get(id);
+    if (!host.hidden) { host.hidden = true; return; }
+    host.hidden = false; host.innerHTML = loadingHTML();
+    try {
+      const data = await api.availability(r.serviceDate, r.id);
+      const selected = r.tables.map(x => data.tables.find(y => String(y.id) === String(x.id))).filter(Boolean);
+      panels.set(id, { r, data, selected });
+      paintPanel(id);
+    } catch (err) { host.innerHTML = `<div class="empty-box">${escapeHTML(err.message)}</div>`; }
+  }
   resList.addEventListener('click', async e => {
+    const mapBtn = e.target.closest('[data-map]');
+    if (mapBtn) return openPanel(mapBtn.dataset.map);
+    const closeBtn = e.target.closest('[data-closemap]');
+    if (closeBtn) { $(`#resMap${closeBtn.dataset.closemap}`).hidden = true; return; }
+    const saveBtn = e.target.closest('[data-savemap]');
+    if (saveBtn) {
+      const id = saveBtn.dataset.savemap, p = panels.get(id);
+      saveBtn.disabled = true;
+      try { const res = await api.changeTables(id, p.selected.map(x => Number(x.id))); toast(res.message || t('map.saved'), 'success'); loadReservations(); }
+      catch (err) { toast(err.message, 'error'); openPanel(id).then(() => openPanel(id)); }
+      return;
+    }
+    const tbl = e.target.closest('.tbl');
+    if (tbl) {
+      const host = tbl.closest('.res-map'), id = host.id.replace('resMap', ''), p = panels.get(id), FM = window.FloorMap;
+      if (!p || !p.r.canCancel) return;
+      const taken = FM.takenAt(p.data.busy, minutesOf(p.r.time), p.r.durationMin || 120);
+      const t0 = p.data.tables.find(x => String(x.id) === tbl.dataset.id);
+      if (tbl.classList.contains('small')) { toast(t('map.tooSmall', { seats: t0.seats, guests: p.r.guests })); return; }
+      const next = FM.toggle(p.selected, t0, p.data.tables, p.r.guests, taken);
+      if (next) { p.selected = next; paintPanel(id); }
+      return;
+    }
+    return cancelHandler(e);
+  });
+  async function cancelHandler(e) {
     const b = e.target.closest('[data-cancel]');
     if (!b || !window.confirm(t('account.confirmCancel'))) return;
     b.disabled = true;
@@ -121,7 +179,7 @@
       loadReservations();
       loaded.delete('profile'); // refresh the counters next time
     } catch (err) { toast(err.message, 'error'); b.disabled = false; }
-  });
+  }
 
   /* ---------- Orders ---------- */
   const ordersList = $('#ordersList');

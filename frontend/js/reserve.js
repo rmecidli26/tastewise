@@ -17,37 +17,25 @@
   form.hidden = false;
 
   /* ---------- Date / time / guests state ---------- */
-  const TZ = 'Asia/Baku', DURATION = 120, FIRST = 10 * 60, LAST = 22 * 60;
+  const FM = window.FloorMap, TZ = 'Asia/Baku', DURATION = 120, SHIFT = 5 * 60;
   const pad = n => String(n).padStart(2, '0');
+  /** Baku time; hours before 05:00 still belong to the previous service day (so min can be > 1440). */
   const bakuNow = () => {
     const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date()).map(x => [x.type, x.value]));
-    return { date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
+    let date = `${p.year}-${p.month}-${p.day}`, min = Number(p.hour) * 60 + Number(p.minute);
+    if (min < SHIFT) { date = plusDays(date, -1); min += 1440; }
+    return { date, min };
   };
   const plusDays = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-  const hhmm = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+  const hhmm = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
+  const minutesOf = hm => { const v = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3)); return v < SHIFT ? v + 1440 : v; };
   const today = bakuNow().date, maxDate = plusDays(today, 60);
-  const state = { date: plusDays(today, 1), time: '19:00', data: null, selected: [], manual: false, view: null };
+  const state = { date: plusDays(today, 1), time: '', data: null, selected: [], view: null };
   state.view = state.date.slice(0, 7);
   const guests = () => { const n = Math.round(Number(form.guests.value)); return Number.isFinite(n) && n > 0 ? Math.min(20, n) : 1; };
-
-  /* ---------- Table logic (same rules as backend/src/services/tables.js) ---------- */
-  const takenAt = (min, busy = state.data?.busy || []) => {
-    const out = new Set();
-    for (const b of busy) if (b.from < min + DURATION && min < b.to) out.add(b.tableId);
-    return out;
-  };
-  function pickTables(tables, taken, n) {
-    const free = tables.filter(x => !taken.has(Number(x.id)));
-    const single = free.filter(x => x.seats >= n).sort((a, b) => a.seats - b.seats || a.code.localeCompare(b.code))[0];
-    if (single) return [single];
-    const chosen = []; let seats = 0;
-    for (const x of [...free].sort((a, b) => b.seats - a.seats || a.code.localeCompare(b.code))) { if (seats >= n) break; chosen.push(x); seats += x.seats; }
-    if (seats < n) return null;
-    for (const x of [...chosen].sort((a, b) => a.seats - b.seats)) if (seats - x.seats >= n) { chosen.splice(chosen.indexOf(x), 1); seats -= x.seats; }
-    return chosen;
-  }
-  const minutesOf = hm => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3));
   const tables = () => state.data?.tables || [];
+  const hours = () => state.data?.hours || { open: 600, close: 1380, lastReservation: 1320, openLabel: '10:00', closeLabel: '23:00', lastReservationLabel: '22:00' };
+  const taken = () => (state.time ? FM.takenAt(state.data?.busy, minutesOf(state.time), DURATION) : new Set());
 
   /* ---------- Calendar (month view, like a phone) ---------- */
   const cal = $('#cal');
@@ -84,109 +72,74 @@
     }
     const day = e.target.closest('[data-date]');
     if (!day) return;
-    state.date = day.dataset.date; state.manual = false;
+    state.date = day.dataset.date; state.selected = [];
     renderCalendar(); loadAvailability();
   });
 
-  /* ---------- Time slots ---------- */
-  const slotsEl = $('#slots');
+  /* ---------- Time slots: every 30 min from opening until 30 min before closing ---------- */
+  const slotsEl = $('#slots'), hoursInfo = $('#hoursInfo');
   function renderSlots() {
-    const n = guests(), now = bakuNow(), all = tables();
+    const n = guests(), now = bakuNow(), all = tables(), h = hours();
     let html = '';
-    for (let m = FIRST; m <= LAST; m += 30) {
+    for (let m = h.open; m <= h.close - 30; m += 30) {
       const past = state.date === now.date && m < now.min + 60;
-      const full = !past && all.length && !pickTables(all, takenAt(m), n);
-      const off = past || full;
-      html += `<button type="button" class="slot${off ? ' off' : ''}" data-time="${hhmm(m)}" ${off ? 'disabled' : ''} aria-pressed="${hhmm(m) === state.time}" ${full ? `title="${escapeHTML(t('map.slotFull'))}"` : ''}>${hhmm(m)}</button>`;
+      const late = m > h.lastReservation;                       // too close to closing time
+      const full = !past && !late && all.length && !FM.pick(all, FM.takenAt(state.data?.busy, m, DURATION), n);
+      const off = past || late || full;
+      const why = late ? t('map.slotClosing', { close: h.closeLabel }) : full ? t('map.slotFull') : '';
+      html += `<button type="button" class="slot${off ? ' off' : ''}${late ? ' late' : ''}" data-time="${hhmm(m)}" ${off ? 'disabled' : ''} aria-pressed="${hhmm(m) === state.time}" ${why ? `title="${escapeHTML(why)}"` : ''}>${hhmm(m)}</button>`;
     }
     slotsEl.innerHTML = html;
-    // keep the chosen time valid
-    const cur = slotsEl.querySelector(`[data-time="${state.time}"]:not([disabled])`);
-    if (!cur) {
-      const next = slotsEl.querySelector('.slot:not([disabled])');
-      state.time = next ? next.dataset.time : '';
-      if (next) next.setAttribute('aria-pressed', 'true');
+    if (!slotsEl.querySelector(`[data-time="${state.time}"]:not([disabled])`)) {
+      const pref = slotsEl.querySelector('[data-time="19:00"]:not([disabled])') || slotsEl.querySelector('.slot:not([disabled])');
+      state.time = pref ? pref.dataset.time : '';
+      if (pref) pref.setAttribute('aria-pressed', 'true');
     }
+    const until = state.time ? minutesOf(state.time) + DURATION : 0;
+    hoursInfo.innerHTML = `${escapeHTML(t('map.hours', { open: h.openLabel, close: h.closeLabel, last: h.lastReservationLabel }))}`
+      + (state.time && until > h.close ? `<br /><strong>${escapeHTML(t('map.untilClose', { close: h.closeLabel }))}</strong>` : state.time ? `<br />${escapeHTML(t('map.heldUntil', { time: hhmm(until) }))}` : '');
   }
   slotsEl.addEventListener('click', e => {
     const b = e.target.closest('[data-time]'); if (!b || b.disabled) return;
-    state.time = b.dataset.time; state.manual = false;
-    slotsEl.querySelectorAll('.slot').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-    refreshMap();
+    state.time = b.dataset.time;
+    renderSlots(); refreshMap();
   });
 
-  /* ---------- Floor map ---------- */
+  /* ---------- Floor map: nothing is pre-selected; one table replaces the other ---------- */
   const floor = $('#floor'), summary = $('#floorSummary');
-  const SIZE = { 2: [0, 0], 4: [110, 70], 6: [150, 70], 8: [190, 78] };
-  const chairSvg = (cx, cy, rot) => `<rect class="chair" x="${cx - 11}" y="${cy - 8}" width="22" height="16" rx="6" transform="rotate(${rot} ${cx} ${cy})"/>`;
-  function tableSvg(tb, status) {
-    const x = tb.x, y = tb.y; let chairs = '', body;
-    if (tb.shape === 'round') {
-      const r = tb.seats <= 2 ? 34 : 44;
-      body = `<circle class="tbl-body" cx="${x}" cy="${y}" r="${r}"/>`;
-      for (let i = 0; i < tb.seats; i++) {
-        const a = (tb.seats === 2 ? [180, 0][i] : (360 / tb.seats) * i - 90) * Math.PI / 180;
-        const cx = x + Math.cos(a) * (r + 15), cy = y + Math.sin(a) * (r + 15);
-        chairs += chairSvg(cx, cy, a * 180 / Math.PI + 90);
-      }
-    } else {
-      const [w, h] = SIZE[tb.seats] || [40 + tb.seats * 20, 70];
-      body = `<rect class="tbl-body" x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="14"/>`;
-      const top = Math.ceil(tb.seats / 2), bot = tb.seats - top;
-      const row = (k, cy) => { for (let i = 0; i < k; i++) chairs += chairSvg(x - w / 2 + (w / k) * (i + .5), cy, 0); };
-      row(top, y - h / 2 - 14); row(bot, y + h / 2 + 14);
-    }
-    const label = status === 'busy' ? `${tb.code}` : tb.code;
-    return `<g class="tbl ${status}" data-id="${tb.id}" role="button" tabindex="${status === 'busy' ? -1 : 0}" aria-pressed="${status === 'sel'}" aria-disabled="${status === 'busy'}" aria-label="${escapeHTML(t('map.tableAria', { code: tb.code, seats: tb.seats, status: t('map.' + (status === 'busy' ? 'busy' : status === 'sel' ? 'selected' : 'free')) }))}">
-      ${chairs}${body}
-      <text class="tbl-code" x="${x}" y="${y - 2}" text-anchor="middle">${escapeHTML(label)}</text>
-      <text class="tbl-seats" x="${x}" y="${y + 17}" text-anchor="middle">${tb.seats} ${escapeHTML(t('map.seatsShort'))}</text>
-    </g>`;
-  }
   function renderMap() {
     const all = tables();
-    if (!all.length) { floor.innerHTML = ''; summary.textContent = ''; floor.closest('.form-field').hidden = true; return; }
-    const min = state.time ? minutesOf(state.time) : FIRST, taken = takenAt(min), sel = new Set(state.selected.map(x => Number(x.id)));
-    floor.innerHTML = `
-      <svg viewBox="0 0 1000 620" role="group" aria-label="${escapeHTML(t('map.title'))}">
-        <rect class="room" x="6" y="6" width="988" height="608" rx="26"/>
-        <path class="win" d="M60 6h420M560 6h300" />
-        <text class="zone" x="270" y="34" text-anchor="middle">${escapeHTML(t('map.zone.window'))}</text>
-        <text class="zone" x="870" y="40" text-anchor="middle">${escapeHTML(t('map.zone.terrace'))}</text>
-        <text class="zone" x="830" y="282" text-anchor="middle">${escapeHTML(t('map.zone.family'))}</text>
-        <path class="door" d="M610 614h120"/><text class="zone" x="670" y="600" text-anchor="middle">${escapeHTML(t('map.entrance'))}</text>
-        ${all.map(tb => tableSvg(tb, taken.has(Number(tb.id)) ? 'busy' : sel.has(Number(tb.id)) ? 'sel' : 'free')).join('')}
-      </svg>`;
-    const seats = state.selected.reduce((n, x) => n + x.seats, 0), n = guests();
-    if (!state.selected.length) summary.innerHTML = `<span class="warn">${escapeHTML(state.time ? t('map.none') : t('map.noSlot'))}</span>`;
-    else summary.innerHTML = `${escapeHTML(t('map.yourTables', { tables: state.selected.map(x => `${x.code} (${x.seats})`).join(', ') }))} · <span class="${seats >= n ? 'ok' : 'warn'}">${escapeHTML(t('map.seatsOf', { seats, guests: n }))}</span>
-      ${state.manual ? `<button type="button" class="link-btn" id="autoPick">${escapeHTML(t('map.auto'))}</button>` : ''}`;
+    floor.closest('.form-field').hidden = !all.length;
+    if (!all.length) { floor.innerHTML = ''; summary.textContent = ''; return; }
+    const n = guests();
+    floor.innerHTML = FM.render(all, { taken: taken(), selected: state.selected, guests: n });
+    const seats = FM.seatsOf(state.selected);
+    const hint = FM.mode(all, n) === 'multi' ? `<br /><span class="muted">${escapeHTML(t('map.multiHint'))}</span>` : '';
+    summary.innerHTML = (!state.time ? `<span class="warn">${escapeHTML(t('map.noSlot'))}</span>`
+      : !state.selected.length ? `<span class="warn">${escapeHTML(t('map.pick'))}</span>`
+      : `${escapeHTML(t('map.yourTables', { tables: state.selected.map(x => `${x.code} (${x.seats})`).join(', ') }))} · <span class="${seats >= n ? 'ok' : 'warn'}">${escapeHTML(t('map.seatsOf', { seats, guests: n }))}</span>`)
+      + ` <button type="button" class="link-btn" id="autoPick">${escapeHTML(t('map.auto'))}</button>${hint}`;
   }
-  function autoSelect() {
-    const all = tables();
-    state.selected = state.time && all.length ? (pickTables(all, takenAt(minutesOf(state.time)), guests()) || []) : [];
-    state.manual = false;
-  }
+  /** Keep the chosen tables only while they are still free and still fit the party. */
   function refreshMap() {
-    // keep a manual choice only while every chosen table is still free
-    const taken = state.time ? takenAt(minutesOf(state.time)) : new Set();
-    if (state.manual && state.selected.some(x => taken.has(Number(x.id)))) state.manual = false;
-    if (!state.manual) autoSelect();
+    if (state.selected.length && !FM.valid(state.selected, guests(), taken())) state.selected = [];
     renderMap();
   }
-  floor.addEventListener('click', e => {
-    if (e.target.closest('#autoPick')) { autoSelect(); return renderMap(); }
+  summary.addEventListener('click', e => {
+    if (!e.target.closest('#autoPick')) return;
+    state.selected = state.time ? (FM.pick(tables(), taken(), guests()) || []) : [];
+    renderMap();
   });
-  summary.addEventListener('click', e => { if (e.target.closest('#autoPick')) { autoSelect(); renderMap(); } });
-  const toggleTable = g => {
-    if (!g || g.classList.contains('busy')) return;
+  const choose = g => {
+    if (!g) return;
     const tb = tables().find(x => String(x.id) === g.dataset.id); if (!tb) return;
-    const has = state.selected.some(x => x.id === tb.id);
-    state.selected = has ? state.selected.filter(x => x.id !== tb.id) : [...state.selected, tb];
-    state.manual = true; renderMap();
+    if (g.classList.contains('small')) { toast(t('map.tooSmall', { seats: tb.seats, guests: guests() })); return; }
+    const next = FM.toggle(state.selected, tb, tables(), guests(), taken());
+    if (!next) return;
+    state.selected = next; renderMap();
   };
-  floor.addEventListener('click', e => toggleTable(e.target.closest('.tbl')));
-  floor.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { const g = e.target.closest('.tbl'); if (g) { e.preventDefault(); toggleTable(g); } } });
+  floor.addEventListener('click', e => choose(e.target.closest('.tbl')));
+  floor.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { const g = e.target.closest('.tbl'); if (g) { e.preventDefault(); choose(g); } } });
 
   /* ---------- Availability (reloaded when the date changes and every 30 s) ---------- */
   let loadSeq = 0;
@@ -205,11 +158,12 @@
 
   // Guests: type any number 1–20 or use − / +
   const clampGuests = () => { form.guests.value = guests(); };
+  const guestsChanged = () => { state.selected = []; renderSlots(); renderMap(); };
   form.querySelectorAll('.g-btn').forEach(b => b.addEventListener('click', () => {
     form.guests.value = Math.max(1, Math.min(20, (Number(form.guests.value) || 0) + Number(b.dataset.g)));
-    state.manual = false; renderSlots(); refreshMap();
+    guestsChanged();
   }));
-  form.guests.addEventListener('change', () => { clampGuests(); state.manual = false; renderSlots(); refreshMap(); });
+  form.guests.addEventListener('change', () => { clampGuests(); guestsChanged(); });
 
   renderCalendar();
   loadAvailability();
@@ -222,7 +176,8 @@
     clampGuests();
     if (!state.time) return showMsg($('#formMsg'), t('map.noSlot'));
     const seats = state.selected.reduce((n, x) => n + x.seats, 0);
-    if (tables().length && (!state.selected.length || seats < guests())) return showMsg($('#formMsg'), t('map.needMore', { guests: guests() }));
+    if (tables().length && !state.selected.length) return showMsg($('#formMsg'), t('map.pick'));
+    if (tables().length && seats < guests()) return showMsg($('#formMsg'), t('map.needMore', { guests: guests() }));
     setBusy(btn, true, t('reserve.sending')); state.submitting = true;
     try {
       const { reservation: r } = await api.reserve({
@@ -249,7 +204,7 @@
     } catch (err) {
       showFieldErrors(form, Array.isArray(err.details) ? err.details : []);
       showMsg($('#formMsg'), err.message);
-      if (err.status === 409 || err.status === 400) { state.manual = false; loadAvailability(true); } // someone else may have taken it
+      if (err.status === 409 || err.status === 400) { state.selected = []; loadAvailability(true); } // someone else may have taken it
     } finally {
       state.submitting = false;
       setBusy(btn, false);

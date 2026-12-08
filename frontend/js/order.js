@@ -88,33 +88,35 @@
   document.addEventListener('cart:change', () => render());
 
   /* ---------- Time: today or tomorrow; quick buttons + type any time ---------- */
-  const toMin = hm => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
-  const toHM = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  // Minutes of the service day: 00:30 after midnight is 1470, so closing times past midnight (e.g. 01:00) work
+  const shiftMin = () => (settings.dayShift ?? 5) * 60;
+  const toMin = hm => { const [h, m] = hm.split(':').map(Number); const v = h * 60 + m; return v < shiftMin() ? v + 1440 : v; };
+  const toHM = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   const bakuNow = () => new Date(new Date().toLocaleString('en-US', { timeZone: settings.timeZone }));
+  const dayInfo = day => settings.days?.[day] || { open: toMin(settings.firstTime), lastOrder: toMin(settings.lastTime), lastOrderLabel: settings.lastTime };
   /** Earliest allowed minute of the chosen day (today: now + 45 min, rounded up to 5 min) */
   const earliestFor = day => {
-    const open = toMin(settings.firstTime);
+    const open = dayInfo(day).open;
     if (day === 'tomorrow') return open;
-    const n = bakuNow();
-    return Math.max(open, Math.ceil((n.getHours() * 60 + n.getMinutes() + 45) / 5) * 5);
+    const n = bakuNow(), nowMin = n.getHours() * 60 + n.getMinutes() + (n.getHours() * 60 < shiftMin() ? 1440 : 0);
+    return Math.max(open, Math.ceil((nowMin + 45) / 5) * 5);
   };
   function fillTimes() {
-    const close = toMin(settings.lastTime);
-    let day = form.day.value;
+    let day = form.day.value, close = dayInfo(day).lastOrder;
     if (day === 'today' && earliestFor('today') > close) { // too late today → switch to tomorrow
       form.querySelector('input[name="day"][value="tomorrow"]').checked = true;
-      day = 'tomorrow';
+      day = 'tomorrow'; close = dayInfo(day).lastOrder;
       $('#slotsEmpty').hidden = false;
     } else if (day === 'today') $('#slotsEmpty').hidden = true;
     const from = earliestFor(day);
     const first = Math.ceil(from / 15) * 15;
     const chips = [];
     for (let m = first; m <= close && chips.length < 8; m += m < first + 60 ? 15 : 30) chips.push(toHM(m));
+    const lastLabel = dayInfo(day).lastOrderLabel || toHM(close);
     $('#slotChips').innerHTML = chips.map(c => `<button type="button" class="slot" data-time="${c}" aria-pressed="false">${c}</button>`).join('');
     const input = $('#time');
-    input.min = toHM(from);
-    input.max = settings.lastTime;
-    $('#timeHint').textContent = t('order.timeRange', { from: toHM(from), to: settings.lastTime });
+    input.removeAttribute('min'); input.removeAttribute('max'); // the range can pass midnight, which <input type=time> cannot express
+    $('#timeHint').textContent = t('order.timeRange', { from: toHM(from), to: lastLabel });
     if (!input.value || toMin(input.value) < from || toMin(input.value) > close) input.value = chips[0] || '';
     syncChips();
     $('#timeError').textContent = '';
@@ -125,10 +127,10 @@
   /** Returns "HH:MM" or null with an error message shown */
   function checkTime() {
     const v = $('#time').value;
-    const from = earliestFor(form.day.value), close = toMin(settings.lastTime);
+    const from = earliestFor(form.day.value), close = dayInfo(form.day.value).lastOrder;
     let err = '';
     if (!/^\d{2}:\d{2}$/.test(v)) err = t('order.timeRequired');
-    else if (toMin(v) < from || toMin(v) > close) err = t('order.timeOut', { from: toHM(from), to: settings.lastTime });
+    else if (toMin(v) < from || toMin(v) > close) err = t('order.timeOut', { from: toHM(from), to: dayInfo(form.day.value).lastOrderLabel || toHM(close) });
     $('#timeError').textContent = err;
     $('#time').toggleAttribute('aria-invalid', Boolean(err));
     return err ? null : v;

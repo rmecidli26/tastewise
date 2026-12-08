@@ -60,8 +60,22 @@ export const config = {
     lastSlot: '22:00',
     maxDaysAhead: 60,
     maxActivePerUser: 3,
-    reminderLeadMinutes: 90    // reminder email goes out 1.5 hours before the reservation
+    reminderLeadMinutes: 120   // reminder email goes out 2 hours before the reservation
   },
+
+  // Opening hours (restaurant time). A "day" runs from opening until closing, which may be after midnight.
+  // HOURS_OVERRIDES="2026-12-08=01:00,2026-12-31=03:00" sets a different closing time for single dates.
+  hours: {
+    open: env.OPEN_TIME || '10:00',
+    close: env.CLOSE_TIME || '23:00',
+    overrides: Object.fromEntries((env.HOURS_OVERRIDES ?? '2026-12-08=01:00').split(',').map(x => x.trim().split('=')).filter(x => x.length === 2)),
+    lastOrderBeforeCloseMin: 30,        // last online order / pickup time
+    lastReservationBeforeCloseMin: 60,  // last reservation start (a table is held 2 h or until closing)
+    dayShiftHours: 5                    // times before 05:00 still belong to the previous day
+  },
+
+  // Verified accounts with these emails are admins automatically (comma separated)
+  adminEmails: (env.ADMIN_EMAILS ?? 'weareready.100@gmail.com').split(',').map(x => x.trim().toLowerCase()).filter(Boolean),
 
   // Secret for GET/POST /api/cron/reminders (external pinger on hosts that sleep). Empty = endpoint disabled.
   cronSecret: env.CRON_SECRET || '',

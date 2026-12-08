@@ -1,5 +1,6 @@
 // Table availability and assignment. A reservation holds its tables for `duration_min` minutes.
 import { config } from '../config.js';
+import { DAY_SHIFT } from './hours.js';
 
 const { timeZone } = config.reservations;
 export const DEFAULT_DURATION = 120;
@@ -10,18 +11,22 @@ export const listTables = (db, restaurantId) => db.query(
     WHERE restaurant_id = $1 AND is_active ORDER BY code`, [restaurantId]
 ).then(r => r.rows);
 
-/** Bookings (pending + confirmed) of one local date: which table, from/to in minutes after midnight. */
-export const busyOnDate = (db, restaurantId, date) => db.query(
+/**
+ * Bookings (pending + confirmed) of one service day (opening → past-midnight closing): which table, from/to in
+ * minutes after that day's midnight (so 00:30 after midnight is 1470). `excludeId` leaves one reservation out
+ * (used when its owner is changing tables).
+ */
+export const busyOnDate = (db, restaurantId, date, excludeId = null) => db.query(
   `SELECT rt.table_id,
-          (extract(hour FROM rs.reserved_at AT TIME ZONE $3) * 60 + extract(minute FROM rs.reserved_at AT TIME ZONE $3))::int AS start_min,
+          (EXTRACT(EPOCH FROM ((rs.reserved_at AT TIME ZONE $3) - $2::date::timestamp)) / 60)::int AS start_min,
           rs.duration_min
      FROM reservations rs JOIN reservation_tables rt ON rt.reservation_id = rs.id
     WHERE rs.restaurant_id = $1 AND rs.status IN ('pending', 'confirmed')
-      AND (rs.reserved_at AT TIME ZONE $3)::date = $2::date`,
-  [restaurantId, date, timeZone]
+      AND (($4::bigint IS NULL) OR rs.id <> $4)
+      AND ((rs.reserved_at AT TIME ZONE $3) - make_interval(hours => $5))::date = $2::date`,
+  [restaurantId, date, timeZone, excludeId, DAY_SHIFT]
 ).then(r => r.rows.map(b => ({ tableId: Number(b.table_id), from: b.start_min, to: b.start_min + b.duration_min })));
 
-export const toMinutes = hhmm => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
 /** Ids of the tables that are taken at some moment of [start, start + duration). */
 export function takenIds(busy, startMin, duration = DEFAULT_DURATION) {

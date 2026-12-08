@@ -20,6 +20,7 @@
           <td><div class="actions">
             ${r.status !== 'confirmed' && r.status !== 'cancelled' ? `<button class="btn btn-primary" data-id="${r.id}" data-status="confirmed">${escapeHTML(t('admin.confirm'))}</button>` : ''}
             ${r.status !== 'declined' && r.status !== 'cancelled' ? `<button class="btn btn-danger" data-id="${r.id}" data-status="declined">${escapeHTML(t('admin.decline'))}</button>` : ''}
+            <button class="btn btn-ghost" data-del="${r.id}">${escapeHTML(t('map.adminDelete'))}</button>
           </div></td>
         </tr>`).join('') : `<tr><td colspan="6" class="muted" style="text-align:center;padding:2.5rem">${escapeHTML(t('admin.empty'))}</td></tr>`;
     } catch (err) {
@@ -36,6 +37,23 @@
   $('#upcomingOnly').addEventListener('change', load);
 
   rows.addEventListener('click', async e => {
+    const del = e.target.closest('button[data-del]');
+    if (del) {
+      del.disabled = true;
+      try {
+        const r = await api.adminDeleteCode(del.dataset.del);   // emails a code to the reservation owner
+        let code = '';
+        if (r.needsCode === false) { if (!window.confirm(t('map.adminConfirmSelf'))) return; }
+        else {
+          code = (window.prompt(t('map.adminEnterCode', { email: r.email }) + (r.devCode ? `\n(dev: ${r.devCode})` : '')) || '').trim();
+          if (!code) return;
+        }
+        await api.adminDeleteReservation(del.dataset.del, code);
+        toast(t('map.adminDeleted'), 'success'); load();
+      } catch (err) { toast(err.message, 'error'); }
+      finally { del.disabled = false; }
+      return;
+    }
     const b = e.target.closest('button[data-status]');
     if (!b) return;
     const note = window.prompt(t(b.dataset.status === 'confirmed' ? 'admin.promptConfirm' : 'admin.promptDecline'), '');

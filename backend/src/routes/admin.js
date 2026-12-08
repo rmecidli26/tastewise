@@ -1,10 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { query } from '../db.js';
+import { issueCode, consumeCode } from '../services/codes.js';
 import { asyncHandler, HttpError } from '../middleware/errors.js';
 import { validate } from '../middleware/validate.js';
 import { requireAdmin } from '../middleware/auth.js';
-import { sendReservationStatusEmail, sendOrderStatusEmail } from '../services/email.js';
+import { t } from '../i18n.js';
+import { config } from '../config.js';
+import { sendReservationStatusEmail, sendOrderStatusEmail, sendReservationDeleteCodeEmail } from '../services/email.js';
 import { RESERVATION_SELECT, toReservation } from './reservations.js';
 import { ORDER_SELECT, toOrder, getOrder } from './orders.js';
 
@@ -53,6 +56,37 @@ router.patch('/admin/reservations/:id', validate(idParam, 'params'), validate(up
   sendReservationStatusEmail(user, row).catch(err => console.error('[email] reservation status', err));
 
   res.json({ reservation: toReservation(row) });
+}));
+
+// Deleting a guest's reservation needs the guest's consent: a code goes to THEIR email, the admin types it in.
+const deleteCodeSchema = z.object({ code: z.string().trim().regex(/^\d{6}$/, 'v.code') });
+const resPurpose = id => `delete_res_${id}`;
+const ownerOf = async id => (await query(
+  `SELECT rs.id, rs.reserved_at, rs.guests, rs.user_id, u.full_name, u.email, u.locale
+     FROM reservations rs JOIN users u ON u.id = rs.user_id WHERE rs.id = $1`, [id])).rows[0];
+
+// POST /api/admin/reservations/:id/delete-code
+router.post('/admin/reservations/:id/delete-code', validate(idParam, 'params'), asyncHandler(async (req, res) => {
+  const rs = await ownerOf(req.valid.params.id);
+  if (!rs) throw new HttpError(404, 'NOT_FOUND', { key: 'err.RES_NOT_FOUND' });
+  if (rs.user_id === req.user.id) return res.json({ needsCode: false }); // your own reservation: no code needed
+  const code = await issueCode({ query }, rs.user_id, resPurpose(rs.id));
+  await sendReservationDeleteCodeEmail({ full_name: rs.full_name, email: rs.email, locale: rs.locale }, rs, code)
+    .catch(err => { console.error('[email] delete code', err); throw new HttpError(502, 'EMAIL_SEND_FAILED'); });
+  res.json({ needsCode: true, message: t(req.lang, 'msg.resDeleteCodeSent'), email: rs.email.replace(/^(.).*(@.*)$/, '$1***$2'), ...(config.exposeDevCodes && { devCode: code }) });
+}));
+
+// POST /api/admin/reservations/:id/delete  { code }
+router.post('/admin/reservations/:id/delete', validate(idParam, 'params'), asyncHandler(async (req, res) => {
+  const rs = await ownerOf(req.valid.params.id);
+  if (!rs) throw new HttpError(404, 'NOT_FOUND', { key: 'err.RES_NOT_FOUND' });
+  if (rs.user_id !== req.user.id) {
+    const parsed = deleteCodeSchema.safeParse(req.body);
+    if (!parsed.success) throw new HttpError(400, 'CODE_NOT_FOUND');
+    await consumeCode({ query }, rs.user_id, resPurpose(rs.id), parsed.data.code);
+  }
+  await query('DELETE FROM reservations WHERE id = $1', [rs.id]);
+  res.json({ message: t(req.lang, 'msg.resDeleted') });
 }));
 
 /* ---------- Orders ---------- */

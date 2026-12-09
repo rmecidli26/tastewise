@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { scheduleAutoConfirm } from '../services/autoConfirmTimer.js';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { t } from '../i18n.js';
@@ -240,6 +241,7 @@ router.post('/orders', requireVerified, validate(orderSchema), asyncHandler(asyn
     sendNewOrderNotice(order)
   ]).then(r => r.forEach(x => x.status === 'rejected' && console.error('[email] order mail failed', x.reason)));
 
+  scheduleAutoConfirm();
   res.status(201).json({ message: t(lang, 'msg.orderSent', { id: order.id }), order });
 }));
 

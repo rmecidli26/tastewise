@@ -175,7 +175,7 @@ Xəta formatı: `{ "error": { "code": "INVALID_CODE", "message": "...", "details
 
 ## Ləğvetmə, avtomatik təsdiq, masa toqquşması
 - **Ləğv:** istifadəçi rezervasiyanı/sifarişi təsdiqdən əvvəl istənilən vaxt, təsdiqdən sonra isə vaxtına **2,5 saatdan çox** qalanda ləğv edə bilər (`cancelCutoffMinutes: 150`, `config.js`). Hər ləğvdə (istifadəçi və ya admin silməsi) istifadəçiyə email gedir.
-- **Avtomatik təsdiq:** admin 20 dəqiqə ərzində cavab verməsə, gözləyən rezervasiya və sifarişlər sistem tərəfindən təsdiqlənir və istifadəçiyə «təsdiqləndi» emaili gedir (`AUTO_CONFIRM_MINUTES`, standart 20, `0` = söndürülüb). Server hər dəqiqə yoxlayır; Render pulsuz planda `/api/cron/reminders?key=CRON_SECRET` ünvanını xarici xidmətlə hər 5 dəqiqədən bir çağırın (xatırlatma + avtomatik təsdiq eyni ünvanda işləyir).
+- **Avtomatik təsdiq:** admin 2 dəqiqə ərzində cavab verməsə, gözləyən rezervasiya və sifarişlər sistem tərəfindən təsdiqlənir və istifadəçiyə «təsdiqləndi» emaili gedir (`AUTO_CONFIRM_MINUTES`, standart 2, `0` = söndürülüb). Rezerv/sifariş yaranan kimi server 2 dəqiqəlik taymer qurur, üstəlik hər dəqiqə yoxlayır; Render pulsuz planda `/api/cron/reminders?key=CRON_SECRET` ünvanını xarici xidmətlə hər 5 dəqiqədən bir çağırın (xatırlatma + avtomatik təsdiq eyni ünvanda işləyir).
 - **Masa toqquşması:** masada (`dinein`) verilən sifariş həmin masanı sifariş andan 2 saat tutur və xəritədə boz görünür, o vaxta həmin masa rezerv edilə bilməz. Əksinə, başqasının 2 saat içində rezerv etdiyi masadan masada sifariş vermək olmur (rezervasiya sahibi öz masasında sifariş verə bilər). Sifariş formasında masa adı xəritədəki kodla (A1, B2 …) yazılır.
 
 ## Onlayn sifariş
@@ -202,3 +202,9 @@ Səbət brauzerdə saxlanılır. Sifariş üçün hesaba daxil olmaq lazımdır.
 - Masalardakı QR kod `order.html?table=7` ünvanına yönəlir; masa nömrəsi avtomatik doldurulur.
 - Admin sifariş səhifəsində hər növün öz nişanı var; "hazırdır" statusu masada üçün "Masaya göndər", çatdırılma üçün "Yola sal" olur.
 - Miqrasiya `009_dine_in_orders.sql` yalnız yeni sütun (`table_no`) əlavə edir və yoxlama qaydalarını yeniləyir; köhnə sifarişlər dəyişmir.
+
+## Stay length and early release
+
+- The reservation form has a **Length of stay** selector: 1 h … 3.5 h in 30-minute steps (default 2 h). The table is held for exactly that long, so nobody can book or order it in between. Limits: `RES_MIN_DURATION` / `RES_MAX_DURATION` (minutes, defaults 60 / 210).
+- The whole stay must end by closing time; slots that do not fit are greyed out (the API answers `RES_DURATION_CLOSE`).
+- Admin → Reservations: while a reservation is running, **Free the table** closes it as `completed`, cuts its length to the time the guests really sat, and the table is free at once (map, new bookings, dine-in orders). Needs migration `012_reservation_completed.sql` (runs with `npm run migrate`).

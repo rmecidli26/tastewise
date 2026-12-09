@@ -504,6 +504,7 @@ h1 .script, h2 .script { font-size: 1.18em; line-height: .8; padding: 0 .06em; }
 .status { display: inline-block; padding: .22rem .7rem; border-radius: 999px; font-size: .76rem; font-weight: 700; letter-spacing: .02em; }
 .status-pending { background: #fdf2dc; color: #8a5a00; }
 .status-confirmed { background: #e3f3e9; color: #22663f; }
+.status-completed { background: #eee8e6; color: #4a3a3d; }
 .status-declined { background: #fbe4e4; color: #8c2530; }
 .status-cancelled { background: #eee8e6; color: #6e5559; }
 .chips { display: flex; flex-wrap: wrap; gap: .5rem; }
@@ -1325,3 +1326,7 @@ button.stat-box:hover { border-color: var(--burgundy); }
 
 .cancel-rule { margin: 0 0 .8rem; font-size: .92rem; }
 .cancel-late { font-size: .85rem; max-width: 190px; }
+
+/* Stay length chips */
+.durs { display: flex; flex-wrap: wrap; gap: .45rem; }
+.durs .chip.dur { padding: .4rem .85rem; font-size: .9rem; }

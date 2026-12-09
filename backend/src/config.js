@@ -61,12 +61,17 @@ export const config = {
     lastSlot: '22:00',
     maxDaysAhead: 60,
     maxActivePerUser: 3,
+    // How long a guest keeps the table: chosen in the form, 1 h … 3.5 h in 30-minute steps
+    durationMin: Number(env.RES_MIN_DURATION ?? 60),
+    durationMax: Number(env.RES_MAX_DURATION ?? 210),
+    durationStep: 30,
+    durationDefault: 120,
     reminderLeadMinutes: 120,  // reminder email goes out 2 hours before the reservation
     cancelCutoffMinutes: 150   // a confirmed reservation can be cancelled until 2.5 h before it
   },
 
   // Pending reservations and orders are confirmed automatically after this many minutes (0 = off) and the guest is emailed
-  autoConfirmMinutes: Number(env.AUTO_CONFIRM_MINUTES ?? 20),
+  autoConfirmMinutes: Number(env.AUTO_CONFIRM_MINUTES ?? 2),
 
   // Opening hours (restaurant time). A "day" runs from opening until closing, which may be after midnight.
   // HOURS_OVERRIDES="2026-12-08=01:00,2026-12-31=03:00" sets a different closing time for single dates.

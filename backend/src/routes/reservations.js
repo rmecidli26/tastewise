@@ -3,16 +3,17 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { t } from '../i18n.js';
 import { query, transaction } from '../db.js';
-import { listTables, busyOnDate, takenIds, pickTables, DEFAULT_DURATION } from '../services/tables.js';
+import { listTables, busyOnDate, takenIds, pickTables } from '../services/tables.js';
 import { hoursFor, dayMinutes, DAY_SHIFT } from '../services/hours.js';
 import { asyncHandler, HttpError } from '../middleware/errors.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth, requireVerified } from '../middleware/auth.js';
 import { availabilityLimiter } from '../middleware/rateLimit.js';
+import { scheduleAutoConfirm } from '../services/autoConfirmTimer.js';
 import { sendReservationReceivedEmail, sendReservationCancelledEmail } from '../services/email.js';
 
 const router = Router();
-const { timeZone, maxDaysAhead, maxActivePerUser, cancelCutoffMinutes } = config.reservations;
+const { timeZone, maxDaysAhead, maxActivePerUser, cancelCutoffMinutes, durationMin, durationMax, durationStep, durationDefault } = config.reservations;
 
 const reservationSchema = z.object({
   date: z.string({ required_error: 'v.date' }).regex(/^\d{4}-\d{2}-\d{2}$/, 'v.date'),
@@ -20,7 +21,10 @@ const reservationSchema = z.object({
   guests: z.number({ required_error: 'v.guests.required', invalid_type_error: 'v.guests.required' }).int('v.guests.required').min(1, 'v.guests.min').max(20, 'v.guests.max'),
   phone: z.string({ required_error: 'v.phone' }).trim().regex(/^\+?[0-9\s\-()]{7,20}$/, 'v.phone'),
   note: z.string().trim().max(500, 'v.note.long').default(''),
-  tableIds: z.array(z.number().int().positive()).max(12, 'v.invalid').optional()
+  tableIds: z.array(z.number().int().positive()).max(12, 'v.invalid').optional(),
+  // how long the guest keeps the table (minutes): 60 … 210, in 30-minute steps
+  durationMin: z.number().int('v.duration').min(durationMin, 'v.duration').max(durationMax, 'v.duration')
+    .refine(n => (n - durationMin) % durationStep === 0, 'v.duration').default(durationDefault)
 });
 const availabilitySchema = z.object({
   date: z.string({ required_error: 'v.date' }).regex(/^\d{4}-\d{2}-\d{2}$/, 'v.date'),
@@ -37,6 +41,8 @@ export const RESERVATION_SELECT = `
   -- cancel: any time before it is confirmed; once confirmed, until 2.5 hours before the reservation
   (rs.reserved_at > now() AND (rs.status = 'pending' OR (rs.status = 'confirmed' AND rs.reserved_at > now() + interval '${cancelCutoffMinutes} minutes'))) AS can_cancel,
   (rs.status IN ('pending', 'confirmed') AND rs.reserved_at > now()) AS can_edit, rs.duration_min,
+  -- the admin can free the table early while the guests are (or were) at it
+  (rs.status IN ('pending', 'confirmed') AND rs.reserved_at <= now() AND rs.reserved_at + make_interval(mins => rs.duration_min::int) > now()) AS can_release,
   to_char((rs.reserved_at AT TIME ZONE '${timeZone}') - interval '${DAY_SHIFT} hours', 'YYYY-MM-DD') AS service_date,
   (SELECT COALESCE(json_agg(json_build_object('id', tb.id, 'code', tb.code, 'seats', tb.seats) ORDER BY tb.code), '[]'::json)
      FROM reservation_tables rt JOIN restaurant_tables tb ON tb.id = rt.table_id WHERE rt.reservation_id = rs.id) AS tables`;
@@ -53,6 +59,7 @@ export const toReservation = r => ({
   adminNote: r.admin_note,
   canCancel: r.can_cancel,
   canEdit: r.can_edit,
+  canRelease: r.can_release,
   durationMin: r.duration_min,
   serviceDate: r.service_date,
   tables: r.tables || [],
@@ -83,19 +90,23 @@ router.get('/reservations/availability', availabilityLimiter, validate(availabil
   ]);
   res.set('Cache-Control', 'no-store');
   res.json({
-    date, durationMin: DEFAULT_DURATION, tables, busy,
+    date, durationMin: durationDefault, durations: { min: durationMin, max: durationMax, step: durationStep, default: durationDefault }, tables, busy,
     hours: { open: hrs.open, close: hrs.close, lastReservation: hrs.lastReservation, openLabel: hrs.openLabel, closeLabel: hrs.closeLabel, lastReservationLabel: hrs.lastReservationLabel }
   });
 }));
 
 // POST /api/reservations
 router.post('/reservations', requireVerified, validate(reservationSchema), asyncHandler(async (req, res) => {
-  const { date, time, guests, phone, note, tableIds } = req.valid.body;
+  const { date, time, guests, phone, note, tableIds, durationMin: duration } = req.valid.body;
 
   // Opening hours of that date; a time like 00:30 means after midnight, i.e. the next calendar day
   const hrs = hoursFor(date), mins = dayMinutes(time);
   if (mins < hrs.open || mins > hrs.lastReservation) {
     throw new HttpError(400, 'RES_CLOSED', { vars: { from: hrs.openLabel, to: hrs.lastReservationLabel, close: hrs.closeLabel } });
+  }
+  // The whole stay must end by closing time
+  if (mins + duration > hrs.close) {
+    throw new HttpError(400, 'RES_DURATION_CLOSE', { vars: { close: hrs.closeLabel, max: (hrs.close - mins) / 60 } });
   }
   const { rows: [check] } = await query(
     `SELECT (($1::date + $5::int) + $2::time) AT TIME ZONE $3            AS reserved_at,
@@ -129,7 +140,7 @@ router.post('/reservations', requireVerified, validate(reservationSchema), async
     if (tables.length) {
       // One booking at a time per day, so two guests can never take the same table
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`tables:${restaurant.id}:${date}`]);
-      const taken = takenIds(await busyOnDate(db, restaurant.id, date), mins, DEFAULT_DURATION);
+      const taken = takenIds(await busyOnDate(db, restaurant.id, date), mins, duration);
       if (tableIds?.length) {
         const byId = new Map(tables.map(t => [Number(t.id), t]));
         const ids = [...new Set(tableIds)];
@@ -148,7 +159,7 @@ router.post('/reservations', requireVerified, validate(reservationSchema), async
     const { rows: [r] } = await db.query(
       `INSERT INTO reservations (user_id, restaurant_id, reserved_at, guests, phone, note, duration_min)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [req.user.id, restaurant.id, check.reserved_at, guests, phone, note, DEFAULT_DURATION]
+      [req.user.id, restaurant.id, check.reserved_at, guests, phone, note, duration]
     );
     for (const tb of chosen) {
       await db.query('INSERT INTO reservation_tables (reservation_id, table_id) VALUES ($1, $2)', [r.id, tb.id]);
@@ -160,6 +171,7 @@ router.post('/reservations', requireVerified, validate(reservationSchema), async
   query('SELECT full_name, email, locale FROM users WHERE id = $1', [req.user.id])
     .then(({ rows: [u] }) => sendReservationReceivedEmail(u, row))
     .catch(err => console.error('[email] reservation received', err.message));
+  scheduleAutoConfirm();
   res.status(201).json({
     message: t(req.lang, 'msg.reservationSent'),
     reservation: toReservation(row)

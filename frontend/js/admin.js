@@ -5,6 +5,7 @@
 
   const rows = $('#adminRows');
   let status = 'pending';
+  const endTime = r => { const m = (Number(r.time.slice(0, 2)) * 60 + Number(r.time.slice(3)) + (r.durationMin || 120)) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 
   async function load() {
     rows.innerHTML = `<tr><td colspan="6">${loadingHTML()}</td></tr>`;
@@ -12,7 +13,7 @@
       const { reservations } = await api.adminReservations({ status, upcoming: $('#upcomingOnly').checked });
       rows.innerHTML = reservations.length ? reservations.map(r => `
         <tr>
-          <td><strong>${escapeHTML(I18N.fmtDate(new Date(`${r.date}T12:00:00`), { day: 'numeric', month: 'short', year: 'numeric' }))}</strong><br />${escapeHTML(r.time)}</td>
+          <td><strong>${escapeHTML(I18N.fmtDate(new Date(`${r.date}T12:00:00`), { day: 'numeric', month: 'short', year: 'numeric' }))}</strong><br />${escapeHTML(r.time)}–${escapeHTML(endTime(r))}</td>
           <td>${escapeHTML(r.user.name)}<br /><span class="muted">${escapeHTML(r.user.email)}</span><br /><a class="link" href="tel:${escapeHTML(r.phone.replace(/[^\d+]/g, ''))}">${escapeHTML(r.phone)}</a></td>
           <td>${r.guests}${r.tables?.length ? `<br /><span class="res-tables">${escapeHTML(r.tables.map(x => x.code).join(', '))}</span>` : ''}</td>
           <td style="max-width:240px">${escapeHTML(r.note) || '<span class="muted">—</span>'}${r.adminNote ? `<br /><em class="muted">${escapeHTML(t('admin.you', { note: r.adminNote }))}</em>` : ''}</td>
@@ -20,6 +21,7 @@
           <td><div class="actions">
             ${r.status !== 'confirmed' && r.status !== 'cancelled' ? `<button class="btn btn-primary" data-id="${r.id}" data-status="confirmed">${escapeHTML(t('admin.confirm'))}</button>` : ''}
             ${r.status !== 'declined' && r.status !== 'cancelled' ? `<button class="btn btn-danger" data-id="${r.id}" data-status="declined">${escapeHTML(t('admin.decline'))}</button>` : ''}
+            ${r.canRelease ? `<button class="btn btn-primary" data-release="${r.id}">${escapeHTML(t('admin.release'))}</button>` : ''}
             <button class="btn btn-ghost" data-del="${r.id}">${escapeHTML(t('map.adminDelete'))}</button>
           </div></td>
         </tr>`).join('') : `<tr><td colspan="6" class="muted" style="text-align:center;padding:2.5rem">${escapeHTML(t('admin.empty'))}</td></tr>`;
@@ -37,6 +39,14 @@
   $('#upcomingOnly').addEventListener('change', load);
 
   rows.addEventListener('click', async e => {
+    const rel = e.target.closest('button[data-release]');
+    if (rel) {
+      if (!window.confirm(t('admin.releaseConfirm'))) return;
+      rel.disabled = true;
+      try { await api.adminReleaseReservation(rel.dataset.release); toast(t('admin.released'), 'success'); load(); }
+      catch (err) { toast(err.message, 'error'); rel.disabled = false; }
+      return;
+    }
     const del = e.target.closest('button[data-del]');
     if (del) {
       del.disabled = true;

@@ -15,7 +15,7 @@ const router = Router();
 router.use('/admin', requireAdmin);
 
 const listQuery = z.object({
-  status: z.enum(['pending', 'confirmed', 'declined', 'cancelled', 'all']).default('pending'),
+  status: z.enum(['pending', 'confirmed', 'declined', 'cancelled', 'completed', 'all']).default('pending'),
   upcoming: z.enum(['true', 'false']).default('true')
 });
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -31,7 +31,7 @@ router.get('/admin/reservations', validate(listQuery, 'query'), asyncHandler(asy
     `SELECT ${RESERVATION_SELECT}, u.full_name AS user_name, u.email AS user_email
        FROM reservations rs JOIN users u ON u.id = rs.user_id
       WHERE ($1 = 'all' OR rs.status = $1)
-        AND ($2 = 'false' OR rs.reserved_at > now() - interval '3 hours')
+        AND ($2 = 'false' OR rs.reserved_at + make_interval(mins => rs.duration_min::int) > now() - interval '1 hour')
       ORDER BY rs.reserved_at ASC
       LIMIT 200`,
     [status, upcoming]
@@ -56,6 +56,23 @@ router.patch('/admin/reservations/:id', validate(idParam, 'params'), validate(up
   sendReservationStatusEmail(user, row).catch(err => console.error('[email] reservation status', err));
 
   res.json({ reservation: toReservation(row) });
+}));
+
+// POST /api/admin/reservations/:id/release — the guests left early: the table is free again right now.
+// The booking is closed as "completed" and its length is cut to the time they actually sat.
+router.post('/admin/reservations/:id/release', validate(idParam, 'params'), asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `UPDATE reservations rs
+        SET status = 'completed',
+            duration_min = LEAST(rs.duration_min, GREATEST(1, CEIL(EXTRACT(EPOCH FROM (now() - rs.reserved_at)) / 60)))::smallint,
+            updated_at = now()
+      WHERE rs.id = $1 AND rs.status IN ('pending', 'confirmed') AND rs.reserved_at <= now()
+        AND rs.reserved_at + make_interval(mins => rs.duration_min::int) > now()
+      RETURNING ${RESERVATION_SELECT}`,
+    [req.valid.params.id]
+  );
+  if (!rows[0]) throw new HttpError(409, 'RES_NOT_RELEASABLE');
+  res.json({ message: t(req.lang, 'msg.resReleased'), reservation: toReservation(rows[0]) });
 }));
 
 // Deleting a guest's reservation needs the guest's consent: a code goes to THEIR email, the admin types it in.

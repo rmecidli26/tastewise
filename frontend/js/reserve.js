@@ -17,7 +17,8 @@
   form.hidden = false;
 
   /* ---------- Date / time / guests state ---------- */
-  const FM = window.FloorMap, TZ = 'Asia/Baku', DURATION = 120, SHIFT = 5 * 60;
+  const FM = window.FloorMap, TZ = 'Asia/Baku', SHIFT = 5 * 60;
+  const DUR = { min: 60, max: 210, step: 30 };   // overwritten by the server's values
   const pad = n => String(n).padStart(2, '0');
   /** Baku time; hours before 05:00 still belong to the previous service day (so min can be > 1440). */
   const bakuNow = () => {
@@ -30,12 +31,12 @@
   const hhmm = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
   const minutesOf = hm => { const v = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3)); return v < SHIFT ? v + 1440 : v; };
   const today = bakuNow().date, maxDate = plusDays(today, 60);
-  const state = { date: plusDays(today, 1), time: '', data: null, selected: [], view: null };
+  const state = { date: plusDays(today, 1), time: '', duration: 120, data: null, selected: [], view: null };
   state.view = state.date.slice(0, 7);
   const guests = () => { const n = Math.round(Number(form.guests.value)); return Number.isFinite(n) && n > 0 ? Math.min(20, n) : 1; };
   const tables = () => state.data?.tables || [];
   const hours = () => state.data?.hours || { open: 600, close: 1380, lastReservation: 1320, openLabel: '10:00', closeLabel: '23:00', lastReservationLabel: '22:00' };
-  const taken = () => (state.time ? FM.takenAt(state.data?.busy, minutesOf(state.time), DURATION) : new Set());
+  const taken = () => (state.time ? FM.takenAt(state.data?.busy, minutesOf(state.time), state.duration) : new Set());
 
   /* ---------- Calendar (month view, like a phone) ---------- */
   const cal = $('#cal');
@@ -76,6 +77,21 @@
     renderCalendar(); loadAvailability();
   });
 
+  /* ---------- Stay length: 1 h … 3.5 h, the table is held for exactly that long ---------- */
+  const durLabel = m => t('reserve.dur', { h: String(m / 60).replace('.', I18N.lang === 'en' ? '.' : ',') });
+  const dursEl = $('#durs');
+  function renderDurs() {
+    let html = '';
+    for (let m = DUR.min; m <= DUR.max; m += DUR.step) html += `<button type="button" class="chip dur" data-dur="${m}" aria-pressed="${m === state.duration}">${escapeHTML(durLabel(m))}</button>`;
+    dursEl.innerHTML = html;
+  }
+  dursEl.addEventListener('click', e => {
+    const b = e.target.closest('[data-dur]'); if (!b) return;
+    state.duration = Number(b.dataset.dur); state.selected = [];
+    renderDurs(); renderSlots(); refreshMap();
+  });
+  renderDurs();
+
   /* ---------- Time slots: every 30 min from opening until 30 min before closing ---------- */
   const slotsEl = $('#slots'), hoursInfo = $('#hoursInfo');
   function renderSlots() {
@@ -83,10 +99,10 @@
     let html = '';
     for (let m = h.open; m <= h.close - 30; m += 30) {
       const past = state.date === now.date && m < now.min + 60;
-      const late = m > h.lastReservation;                       // too close to closing time
-      const full = !past && !late && all.length && !FM.pick(all, FM.takenAt(state.data?.busy, m, DURATION), n);
+      const late = m + state.duration > h.close;                // the whole stay must end by closing time
+      const full = !past && !late && all.length && !FM.pick(all, FM.takenAt(state.data?.busy, m, state.duration), n);
       const off = past || late || full;
-      const why = late ? t('map.slotClosing', { close: h.closeLabel }) : full ? t('map.slotFull') : '';
+      const why = late ? t('map.slotClosing', { close: h.closeLabel, dur: durLabel(state.duration) }) : full ? t('map.slotFull') : '';
       html += `<button type="button" class="slot${off ? ' off' : ''}${late ? ' late' : ''}" data-time="${hhmm(m)}" ${off ? 'disabled' : ''} aria-pressed="${hhmm(m) === state.time}" ${why ? `title="${escapeHTML(why)}"` : ''}>${hhmm(m)}</button>`;
     }
     slotsEl.innerHTML = html;
@@ -95,9 +111,9 @@
       state.time = pref ? pref.dataset.time : '';
       if (pref) pref.setAttribute('aria-pressed', 'true');
     }
-    const until = state.time ? minutesOf(state.time) + DURATION : 0;
-    hoursInfo.innerHTML = `${escapeHTML(t('map.hours', { open: h.openLabel, close: h.closeLabel, last: h.lastReservationLabel }))}`
-      + (state.time && until > h.close ? `<br /><strong>${escapeHTML(t('map.untilClose', { close: h.closeLabel }))}</strong>` : state.time ? `<br />${escapeHTML(t('map.heldUntil', { time: hhmm(until) }))}` : '');
+    const until = state.time ? minutesOf(state.time) + state.duration : 0;
+    hoursInfo.innerHTML = `${escapeHTML(t('map.hours', { open: h.openLabel, close: h.closeLabel }))}`
+      + (state.time ? `<br /><strong>${escapeHTML(t('map.heldUntil', { time: hhmm(until), dur: durLabel(state.duration) }))}</strong>` : '');
   }
   slotsEl.addEventListener('click', e => {
     const b = e.target.closest('[data-time]'); if (!b || b.disabled) return;
@@ -150,6 +166,7 @@
       const data = await api.availability(state.date);
       if (seq !== loadSeq) return;
       state.data = data;
+      if (data.durations && (data.durations.min !== DUR.min || data.durations.max !== DUR.max)) { Object.assign(DUR, data.durations); renderDurs(); }
     } catch { if (seq !== loadSeq) return; if (!state.data) state.data = { tables: [], busy: [] }; }
     floor.classList.remove('loading');
     renderSlots(); refreshMap();
@@ -189,6 +206,7 @@
         date: state.date,
         time: state.time,
         guests: guests(),
+        durationMin: state.duration,
         phone: form.phone.value,
         note: form.note.value,
         ...(tables().length ? { tableIds: state.selected.map(x => Number(x.id)) } : {})

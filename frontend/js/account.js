@@ -101,7 +101,7 @@
           <article class="res-item">
             <div class="res-date"><span>${escapeHTML(I18N.fmtDate(d, { month: 'short' }))}</span><strong>${d.getDate()}</strong><span>${escapeHTML(I18N.fmtDate(d, { weekday: 'short' }))}</span></div>
             <div class="res-body">
-              <h3>${r.time} · ${escapeHTML(t('account.guests', { n: r.guests }))} <span class="status status-${r.status}">${escapeHTML(t(`status.${r.status}`))}</span></h3>
+              <h3>${r.time}–${endTime(r)} · ${escapeHTML(t('account.guests', { n: r.guests }))} <span class="status status-${r.status}">${escapeHTML(t(`status.${r.status}`))}</span></h3>
               <p>${r.tables?.length ? `<span class="res-tables">${escapeHTML(t('map.yourTables', { tables: r.tables.map(x => `${x.code} (${x.seats})`).join(', ') }))}</span> · ` : ''}${escapeHTML(r.phone)}${r.note ? ` · ${escapeHTML(r.note)}` : ''}</p>
               ${r.adminNote ? `<p><strong>${escapeHTML(t('account.afaNote'))}</strong> ${escapeHTML(r.adminNote)}</p>` : ''}
             </div>
@@ -114,6 +114,7 @@
     }
   }
   /* ---------- My reservations: see the table on the restaurant map and change it ---------- */
+  const endTime = r => { const m = (Number(r.time.slice(0, 2)) * 60 + Number(r.time.slice(3)) + (r.durationMin || 120)) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
   let resData = new Map();
   const panels = new Map(); // reservation id → { r, data, selected }
   const minutesOf = hm => { const v = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3)); return v < 300 ? v + 1440 : v; };
